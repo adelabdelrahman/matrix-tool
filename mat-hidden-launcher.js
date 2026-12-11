@@ -440,6 +440,13 @@
 
       loadScript(REPO_CDN + '/core.js', 'MAT Tool core.js')
         .then(function () {
+          // Manifest Worker: ملف منفصل، فشله لا يوقف core.js ولا يمس أي مود قديم.
+          return loadScript(REPO_CDN + '/manifest-worker.js', 'Manifest Worker module')
+            .catch(function (moduleError) {
+              console.warn('[MAT Tool] Manifest Worker module failed to load (core unaffected):', moduleError);
+            });
+        })
+        .then(function () {
           console.info(
             '[MAT Tool] Hidden Bridge and Manage POD enhancements ready.'
           );
