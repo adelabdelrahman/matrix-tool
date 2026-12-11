@@ -675,7 +675,7 @@
     return result;
   }
 
-  async function executePlan(plan, dispatchAfter) {
+  async function executePlan(plan, dispatchAfter, hooks) {
     const from = plan.from;
     const to = plan.to;
     const init = state.meta;
@@ -696,7 +696,11 @@
     };
 
     function log(awb, message, level) {
-      run.events.push({ t: timeHM(), awb: String(awb), message: message, level: level || 'info' });
+      const ev = { t: timeHM(), awb: String(awb), message: message, level: level || 'info' };
+      run.events.push(ev);
+      if (hooks && hooks.onEvent) {
+        try { hooks.onEvent(ev); } catch (e) {}
+      }
     }
 
     let draft = null;
@@ -732,6 +736,9 @@
         res = await executeOne(row, from, to, init, ctx);
       }
       run.rows.push(res);
+      if (hooks && hooks.onRow) {
+        try { hooks.onRow(res); } catch (e) {}
+      }
     }
 
     if (dispatchAfter && draft) {
@@ -936,6 +943,24 @@
     cursor: nwse-resize; touch-action: none; user-select: none;
   }
   .mfy-resize:hover { color: #0f766e; }
+  .mw-confirm-overlay {
+    position: fixed; inset: 0; z-index: 2147483001; pointer-events: auto;
+    background: rgba(15,23,42,.48); backdrop-filter: blur(3px);
+    display: flex; align-items: center; justify-content: center; padding: 16px;
+    direction: rtl; font-family: "Segoe UI", Tahoma, Arial, sans-serif;
+  }
+  .mw-confirm-overlay[hidden] { display: none; }
+  .mw-confirm-box {
+    width: min(440px, 100%); background: #ffffff; border: 1px solid #d7e5e0; border-radius: 18px;
+    box-shadow: 0 30px 70px -25px rgba(15,23,42,.5); padding: 20px 22px 16px; animation: mwIn .16s ease-out;
+  }
+  .mw-confirm-title { font-size: 16px; font-weight: 800; color: #0b3d39; margin: 0 0 8px; }
+  .mw-confirm-msg { font-size: 13.5px; line-height: 1.8; color: #334155; white-space: pre-wrap; margin: 0 0 16px; }
+  .mw-confirm-btns { display: flex; gap: 9px; }
+  .mw-confirm-btns .mfy-btn { flex: 1; }
+  .mw-spin { width: 13px; height: 13px; border: 2px solid #c3d8d2; border-top-color: #0f766e; border-radius: 50%; display: inline-block; vertical-align: -2px; animation: mwRot .7s linear infinite; }
+  @keyframes mwRot { to { transform: rotate(360deg); } }
+  .mw-live-pending { opacity: .55; }
   .mfy-toast {
     position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 10px);
     pointer-events: none; opacity: 0; transition: .2s ease; z-index: 2147483002;
@@ -1117,6 +1142,17 @@
       <div class="mfy-resize" id="mfy-resize" title="اسحب لتغيير حجم النافذة">⤡</div>
     </div>
 
+    <div class="mw-confirm-overlay" id="mfy-confirmOverlay" hidden>
+      <div class="mw-confirm-box" role="alertdialog" aria-modal="true" aria-labelledby="mfy-confirmTitle">
+        <div class="mw-confirm-title" id="mfy-confirmTitle">تأكيد</div>
+        <div class="mw-confirm-msg" id="mfy-confirmMsg"></div>
+        <div class="mw-confirm-btns">
+          <button class="mfy-btn ghost" id="mfy-confirmCancel" type="button">إلغاء</button>
+          <button class="mfy-btn danger" id="mfy-confirmOk" type="button">تأكيد</button>
+        </div>
+      </div>
+    </div>
+
     <div class="mfy-toast" id="mfy-toast"></div>
   </div>
   `;
@@ -1154,6 +1190,33 @@
     t.className = 'mfy-toast show' + (isErr ? ' err' : '');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { t.className = 'mfy-toast'; }, 4200);
+  }
+
+  /* حوار تأكيد داخلي بدل رسائل المتصفح الأصلية */
+  let confirmResolver = null;
+  function mwConfirm(title, message, okLabel, danger) {
+    return new Promise(function (resolve) {
+      confirmResolver = resolve;
+      $('mfy-confirmTitle').textContent = title || 'تأكيد';
+      $('mfy-confirmMsg').textContent = message || '';
+      const okBtn = $('mfy-confirmOk');
+      okBtn.textContent = okLabel || 'تأكيد';
+      okBtn.className = 'mfy-btn ' + (danger ? 'danger' : 'primary');
+      $('mfy-confirmCancel').textContent = 'إلغاء';
+      $('mfy-confirmOverlay').hidden = false;
+      setTimeout(function () {
+        try { (danger ? $('mfy-confirmCancel') : okBtn).focus(); } catch (e) {}
+      }, 30);
+    });
+  }
+  function mwCloseConfirm(v) {
+    const ov = $('mfy-confirmOverlay');
+    if (ov) ov.hidden = true;
+    if (confirmResolver) {
+      const r = confirmResolver;
+      confirmResolver = null;
+      r(v);
+    }
   }
 
   function setConn(ok, text) {
@@ -1409,7 +1472,9 @@
       }
       const draft = await findTargetDraft(from, to);
       const rows = [];
-      for (const awb of awbs) {
+      for (let i = 0; i < awbs.length; i++) {
+        const awb = awbs[i];
+        $('mfy-previewHint').textContent = 'جارٍ فحص الشحنة ' + awb + ' (' + (i + 1) + '/' + awbs.length + ')…';
         rows.push(await planRow(awb, from, to, state.meta, draft ? draft.id : null));
       }
       const plan = {
@@ -1509,6 +1574,76 @@
 
   /* ------------------------------ التنفيذ ------------------------------ */
 
+  /* -------- عرض لايف أثناء التنفيذ: كل شحنة أول بأول -------- */
+
+  function liveRowEl(awb) {
+    return shadow.querySelector('[data-live-awb="' + awb + '"]');
+  }
+
+  function setupLiveRows(awbs) {
+    $('mfy-result').hidden = false;
+    $('mfy-execBlock').hidden = true;
+    $('mfy-after').hidden = false;
+    $('mfy-execDraftBox').hidden = true;
+    $('mfy-execSum').innerHTML =
+      '<span class="mfy-pill">' + awbs.length + ' شحنة</span>' +
+      '<span class="mfy-pill warn">جارٍ التنفيذ…</span>';
+    $('mfy-execBody').innerHTML = awbs.map(function (awb) {
+      return '<tr data-live-awb="' + escapeHtml(awb) + '" class="mw-live-pending">' +
+        '<td class="awb">' + escapeHtml(awb) + '</td>' +
+        '<td class="mw-live-act"><span class="mfy-muted">في الانتظار…</span></td>' +
+        '<td><span class="mfy-pill">لم تبدأ</span></td>' +
+        '<td class="mfy-sub">—</td></tr>';
+    }).join('');
+    $('mfy-result').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  function liveEvent(ev) {
+    if (ev.awb && ev.awb !== '—') {
+      const tr = liveRowEl(ev.awb);
+      if (tr) {
+        tr.classList.remove('mw-live-pending');
+        const cell = tr.querySelector('.mw-live-act');
+        if (cell) cell.innerHTML = '<span class="mw-spin"></span> ' + escapeHtml(ev.message);
+        const verdict = tr.children[2];
+        if (verdict) verdict.innerHTML = '<span class="mfy-pill warn">جارٍ التنفيذ</span>';
+      }
+    } else {
+      $('mfy-previewHint').textContent = ev.message;
+    }
+  }
+
+  function liveRowDone(res) {
+    const tr = liveRowEl(res.awb);
+    if (!tr) return;
+    tr.classList.remove('mw-live-pending');
+    tr.dataset.done = res.ok ? 'ok' : 'fail';
+    const acts = res.actions && res.actions.length
+      ? res.actions.map(function (a) { return '<span class="mfy-step done">' + escapeHtml(a) + '</span>'; }).join('')
+      : (res.note ? '<span class="mfy-step">' + escapeHtml(res.note) + '</span>' : '<span class="mfy-muted">—</span>');
+    const cell = tr.querySelector('.mw-live-act');
+    if (cell) cell.innerHTML = '<div class="mfy-steps">' + acts + '</div>';
+    const verdict = tr.children[2];
+    if (verdict) {
+      verdict.innerHTML = res.ok
+        ? '<span class="mfy-pill ok">تم</span>'
+        : '<span class="mfy-pill bad">فشل</span><div class="mfy-sub">' + escapeHtml(res.error || '') + '</div>';
+    }
+    const fin = tr.children[3];
+    if (fin) fin.textContent = res.final || '—';
+    const rows = shadow.querySelectorAll('#mfy-execBody tr[data-live-awb]');
+    let ok = 0, fail = 0;
+    rows.forEach(function (r) {
+      if (r.dataset.done === 'ok') ok++;
+      else if (r.dataset.done === 'fail') fail++;
+    });
+    $('mfy-execSum').innerHTML =
+      '<span class="mfy-pill">' + rows.length + ' شحنة</span>' +
+      '<span class="mfy-pill ok">' + ok + ' تمت</span>' +
+      (fail ? '<span class="mfy-pill bad">' + fail + ' فشلت</span>' : '') +
+      (ok + fail < rows.length ? '<span class="mfy-pill warn">جارٍ التنفيذ…</span>' : '');
+  }
+
   async function doExecute() {
     if (state.busy || !state.plan) return;
     if ($('mfy-chkConfirm').checked !== true) {
@@ -1525,19 +1660,26 @@
     }
 
     const dispatch = $('mfy-chkDispatch').checked;
-    const ok = window.confirm(
+    const ok = await mwConfirm(
+      'تأكيد التنفيذ',
       'سيتم تنفيذ العمليات على النظام فعليًا:\n' +
       '- تغيير حالة POD عند الحاجة\n' +
       '- تحويل داخلي / استلام عند الحاجة\n' +
-      '- إضافة الشحنات للمانيفست\n' +
-      (dispatch ? '- وإرسال المانيفست\n' : '') +
-      '\nهل أنت متأكد؟'
+      '- إضافة الشحنات إلى المانيفست' +
+      (dispatch ? '\n- وإرسال المانيفست' : '') +
+      '\n\nهل أنت متأكد؟',
+      'تنفيذ العمليات',
+      true
     );
     if (!ok) return;
 
     setBusy(true, 'جارٍ تنفيذ العمليات…');
+    setupLiveRows(state.plan.awbs);
     try {
-      const run = await executePlan(state.plan, dispatch);
+      const run = await executePlan(state.plan, dispatch, {
+        onEvent: liveEvent,
+        onRow: liveRowDone,
+      });
       state.plan = null;
       setBusy(false, '');
       renderRun(run);
@@ -1609,7 +1751,7 @@
   async function dispatchNow() {
     const id = Number($('mfy-dispatch').dataset.id || 0);
     if (!id) return;
-    if (!window.confirm('إرسال المانيفست ' + $('mfy-execDraftNum').textContent + ' إلى الفرع؟')) return;
+    if (!(await mwConfirm('إرسال المانيفست', 'إرسال المانيفست ' + $('mfy-execDraftNum').textContent + ' إلى الفرع؟', 'إرسال', false))) return;
     setBusy(true, 'جارٍ إرسال المانيفست…');
     try {
       const r = await mf('dispatch', { id: id });
@@ -1797,6 +1939,15 @@
   });
   // القوائم القابلة للبحث تستدعي invalidate بنفسها عند الاختيار (setComboValue).
 
+  $('mfy-confirmOk').addEventListener('click', function () { mwCloseConfirm(true); });
+  $('mfy-confirmCancel').addEventListener('click', function () { mwCloseConfirm(false); });
+  $('mfy-confirmOverlay').addEventListener('pointerdown', function (e) {
+    if (e.target === e.currentTarget) mwCloseConfirm(false);
+  });
+  shadow.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && confirmResolver) mwCloseConfirm(false);
+  });
+
   $('mfy-preview').addEventListener('click', doPreview);
   $('mfy-execute').addEventListener('click', doExecute);
   $('mfy-chkConfirm').addEventListener('change', function () {
@@ -1810,8 +1961,8 @@
     openLogAt(Number(b.dataset.i));
   });
   $('mfy-logDownload').addEventListener('click', downloadSelectedLog);
-  $('mfy-logClear').addEventListener('click', function () {
-    if (!window.confirm('مسح كل السجل؟')) return;
+  $('mfy-logClear').addEventListener('click', async function () {
+    if (!(await mwConfirm('مسح السجل', 'مسح سجل العمليات بالكامل؟', 'مسح', true))) return;
     lsSet(LS_LOGS, []);
     state.selectedLog = null;
     renderLogs();
@@ -1820,8 +1971,8 @@
   });
 
   $('mfy-fixDownload').addEventListener('click', downloadMisroutes);
-  $('mfy-fixClear').addEventListener('click', function () {
-    if (!window.confirm('مسح سجل تصحيحات الفروع بالكامل؟')) return;
+  $('mfy-fixClear').addEventListener('click', async function () {
+    if (!(await mwConfirm('مسح سجل التصحيحات', 'مسح سجل تصحيحات الفروع بالكامل؟', 'مسح', true))) return;
     lsSet(LS_MISROUTES, []);
     renderMisroutes();
     toast('تم مسح سجل تصحيحات الفروع');
