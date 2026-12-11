@@ -29,7 +29,8 @@
 
   const LS_LOGS = 'matmw_logs_v1';
   const LS_LAST = 'matmw_last_v1';
-  const LS_GEOM = 'matmw_geom_v1';
+  const LS_GEOM = 'matmw_geom_v2';
+  const LS_MISROUTES = 'matmw_misroutes_v1';
 
   /* ============================== تخزين ================================ */
 
@@ -544,6 +545,8 @@
       }
 
       // فرع مختلف: جرّب Take in here أولًا إن أمكن، وإلا حوّل من الفرع الحالي للشحنة.
+      const origLoc = tt.location;
+      const origSec = tt.section;
       let takeErr = null;
       if (resolveOk) {
         try {
@@ -551,7 +554,13 @@
           result.actions.push('Take in here');
           ctx.log(row.awb, 'أُدخلت هنا (Take in here) من ' + tt.location + ' / ' + tt.section + ' ← ' + secName(init, from.sec));
           tt = await track(row.awb);
-          if (atFrom(tt)) return tt;
+          if (atFrom(tt)) {
+            recordMisroute({
+              awb: row.awb, foundLoc: origLoc, foundSec: origSec, manifest: '',
+              action: 'Take in here', toLoc: locName(init, from.loc), toSec: secName(init, from.sec),
+            });
+            return tt;
+          }
           const a2Loc = locIdByName(init, tt.location);
           const a2Sec = secIdByName(init, tt.section);
           if (a2Loc == null || a2Sec == null) {
@@ -560,6 +569,10 @@
           const tr2 = await transferBetween([row.awb], a2Loc, a2Sec, from.loc, from.sec, 'نقل تلقائي إلى الفرع المختار');
           result.actions.push('تحويل ' + tr2.number);
           ctx.log(row.awb, 'تحويل: ' + tt.location + ' / ' + tt.section + ' ← ' + locName(init, from.loc) + ' / ' + secName(init, from.sec) + ' (' + tr2.number + ')');
+          recordMisroute({
+            awb: row.awb, foundLoc: origLoc, foundSec: origSec, manifest: '',
+            action: 'تحويل بين الفروع (' + tr2.number + ')', toLoc: locName(init, from.loc), toSec: secName(init, from.sec),
+          });
           return await track(row.awb);
         } catch (e) {
           takeErr = e;
@@ -571,6 +584,10 @@
         const tr = await transferBetween([row.awb], aLoc, aSec, from.loc, from.sec, 'نقل تلقائي إلى الفرع المختار');
         result.actions.push('تحويل ' + tr.number);
         ctx.log(row.awb, 'تحويل: ' + tt.location + ' / ' + tt.section + ' ← ' + locName(init, from.loc) + ' / ' + secName(init, from.sec) + ' (' + tr.number + ')');
+        recordMisroute({
+          awb: row.awb, foundLoc: origLoc, foundSec: origSec, manifest: '',
+          action: 'تحويل بين الفروع (' + tr.number + ')', toLoc: locName(init, from.loc), toSec: secName(init, from.sec),
+        });
         return await track(row.awb);
       } catch (e) {
         throw new Error(
@@ -596,6 +613,11 @@
             await takeInHere(row.awb, from.sec);
             result.actions.push('Take in here');
             ctx.log(row.awb, 'أُدخلت هنا (Take in here) بدل الاستلام من ' + transit.manifest.number);
+            recordMisroute({
+              awb: row.awb, foundLoc: t.location, foundSec: t.section,
+              manifest: transit.manifest.number + ' ← ' + transit.manifest.to,
+              action: 'Take in here', toLoc: locName(init, from.loc), toSec: secName(init, from.sec),
+            });
           } catch (e) {
             ctx.log(row.awb, 'فشل Take in here: ' + e.message, 'error');
             throw new Error('فشل Take in here بدل ' + transit.manifest.number + ': ' + e.message);
@@ -751,18 +773,19 @@
   }
   .mfy-panel {
     position: fixed; right: 18px; top: 76px; bottom: auto; left: auto; pointer-events: auto;
-    width: min(840px, calc(100vw - 24px)); height: min(84vh, 880px); max-height: calc(100vh - 94px);
+    width: min(760px, calc(100vw - 24px)); height: auto; max-height: calc(100vh - 94px);
     display: none; flex-direction: column; overflow: hidden;
     background: linear-gradient(170deg, #ffffff 0%, #f3f8f6 100%);
     border: 1px solid #d7e5e0; border-radius: 16px;
     box-shadow: 0 30px 70px -25px rgba(15,23,42,.35), 0 0 0 1px rgba(13,148,136,.05);
+    transition: box-shadow .2s ease;
   }
   .mfy-wrap.open .mfy-panel { display: flex; animation: mwIn .18s ease-out; }
   @keyframes mwIn { from { opacity: 0; transform: translateY(8px) scale(.99); } to { opacity: 1; transform: none; } }
   .mfy-panel.mw-max { left: 10px !important; right: 10px !important; top: 10px !important; width: auto !important; height: calc(100vh - 20px) !important; max-height: none !important; }
   .mfy-head {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    padding: 10px 14px; color: #0f172a; flex: none; cursor: grab; touch-action: none; user-select: none;
+    padding: 9px 13px; color: #0f172a; flex: none; cursor: grab; touch-action: none; user-select: none;
     background: linear-gradient(115deg, #e9f6f2 0%, #e2f1fb 100%);
     border-bottom: 1px solid #cfe4de;
   }
@@ -771,8 +794,8 @@
   .mfy-head .t > div { display: flex; align-items: baseline; gap: 8px; min-width: 0; overflow: hidden; }
   .mfy-head .dot { width: 9px; height: 9px; border-radius: 50%; background: #22c55e; flex: none; box-shadow: 0 0 0 3px rgba(34,197,94,.18); }
   .mfy-head .dot.bad { background: #ef4444; box-shadow: 0 0 0 3px rgba(239,68,68,.16); }
-  .mfy-head b { display: inline; font-size: 17px; font-weight: 800; letter-spacing: .2px; color: #0b3d39; direction: ltr; white-space: nowrap; }
-  .mfy-head small { display: inline; font-size: 12px; color: #5b7a86; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mfy-head b { display: inline; font-size: 16px; font-weight: 800; letter-spacing: .2px; color: #0b3d39; direction: ltr; white-space: nowrap; }
+  .mfy-head small { display: inline; font-size: 11.5px; color: #5b7a86; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mfy-head small::before { content: "·  "; opacity: .7; }
   .mfy-head .btns { display: flex; gap: 6px; flex: none; }
   .mfy-head .btns button {
@@ -780,41 +803,45 @@
     background: #ffffff; color: #33565a; font-size: 15px; cursor: pointer; line-height: 1;
   }
   .mfy-head .btns button:hover { background: #e6f4f1; border-color: #7fb8ad; }
-  .mfy-body { overflow: auto; padding: 14px 16px 16px; flex: 1; min-height: 0; }
-  .mfy-tabs { display: flex; gap: 4px; margin: 0 0 14px; background: #e8f1ee; border: 1px solid #d7e5e0; border-radius: 13px; padding: 4px; }
+  .mfy-body { overflow: auto; padding: 12px 14px 14px; flex: 1; min-height: 0; line-height: 1.45; }
+  .mfy-tabs { display: flex; gap: 4px; margin: 0 0 11px; background: #e8f1ee; border: 1px solid #d7e5e0; border-radius: 13px; padding: 4px; }
   .mfy-tab {
     flex: 1; border: 1px solid transparent; background: transparent; color: #52707c;
-    padding: 9px 14px; border-radius: 10px; font-size: 13.5px; font-weight: 800; cursor: pointer;
+    padding: 8px 12px; border-radius: 10px; font-size: 13px; font-weight: 800; cursor: pointer;
+    transition: background .15s ease, color .15s ease, box-shadow .15s ease;
   }
   .mfy-tab.active { background: linear-gradient(135deg, #0f766e, #1d6fb8); color: #fff; box-shadow: 0 4px 12px -4px rgba(15,118,110,.55); }
   .mfy-pane[hidden] { display: none; }
-  .mfy-lbl { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13.5px; font-weight: 800; color: #134e4a; margin: 0 0 7px; }
+  .mfy-lbl { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 800; color: #134e4a; margin: 0 0 6px; }
   .mfy-lbl .side { display: inline-flex; align-items: center; gap: 7px; }
   .mfy-muted { color: #64748b; font-size: 12px; font-weight: 600; }
   .mfy-ta {
-    width: 100%; min-height: 84px; resize: vertical; padding: 11px 13px;
+    width: 100%; min-height: 64px; resize: vertical; padding: 10px 12px;
     border: 1.5px solid #c9d8dd; border-radius: 12px; outline: none;
-    font-family: Consolas, "Courier New", monospace !important; font-size: 14px; line-height: 1.7;
+    font-family: Consolas, "Courier New", monospace !important; font-size: 13.5px; line-height: 1.6;
     background: #ffffff; color: #0f172a; direction: ltr; text-align: left;
   }
   .mfy-ta:focus { border-color: #14b8a6; box-shadow: 0 0 0 3px rgba(20,184,166,.16); }
   .mfy-ta::placeholder { color: #94a3b8; }
-  .mfy-pairs { display: grid; grid-template-columns: 1fr auto 1fr; gap: 9px; align-items: stretch; margin-top: 13px; }
-  .mfy-field { background: #ffffff; border: 1px solid #dbe7e3; border-radius: 14px; padding: 10px 11px 12px; min-width: 0; box-shadow: 0 2px 8px -4px rgba(15,23,42,.08); }
-  .mfy-field .cap { font-size: 12px; font-weight: 800; color: #0f766e; letter-spacing: .3px; margin: 0 0 8px; }
-  .mfy-selrow { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .mfy-mini { display: block; font-size: 11.5px; color: #64748b; font-weight: 700; margin: 0 0 4px; }
+  .mfy-pairs { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: stretch; margin-top: 10px; }
+  .mfy-field { background: #ffffff; border: 1px solid #dbe7e3; border-radius: 14px; padding: 8px 10px 10px; min-width: 0; box-shadow: 0 2px 8px -4px rgba(15,23,42,.08); transition: border-color .15s ease, box-shadow .15s ease; }
+  .mfy-field:hover { border-color: #7fb8ad; box-shadow: 0 4px 14px -6px rgba(13,148,136,.25); }
+  .mfy-field .cap { font-size: 11.5px; font-weight: 800; color: #0f766e; letter-spacing: .3px; margin: 0 0 6px; }
+  .mfy-selrow { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+  .mfy-mini { display: block; font-size: 11px; color: #64748b; font-weight: 700; margin: 0 0 4px; }
   .mw-swap {
-    align-self: center; width: 42px; height: 42px; border-radius: 50%; cursor: pointer; font-size: 17px;
+    align-self: center; width: 38px; height: 38px; border-radius: 50%; cursor: pointer; font-size: 16px;
     border: 1.5px solid #14b8a6; color: #0f766e; background: #ffffff;
-    box-shadow: 0 6px 16px -8px rgba(13,148,136,.7);
+    box-shadow: 0 6px 16px -8px rgba(13,148,136,.7); transition: background .15s ease, color .15s ease, transform .15s ease;
   }
+  .mw-swap:hover { transform: rotate(180deg); }
   .mw-swap:hover { background: #0f766e; color: #fff; }
   .mw-combo { position: relative; }
   .mw-combo-btn {
     width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px;
-    background: #ffffff; border: 1.5px solid #c9d8dd; border-radius: 11px; padding: 10px 12px;
-    font-size: 13.5px; font-weight: 700; color: #0f172a; cursor: pointer; outline: none; min-height: 43px;
+    background: #ffffff; border: 1.5px solid #c9d8dd; border-radius: 11px; padding: 9px 11px;
+    font-size: 13px; font-weight: 700; color: #0f172a; cursor: pointer; outline: none; min-height: 40px;
+    transition: border-color .15s ease, box-shadow .15s ease;
   }
   .mw-combo-btn:hover { border-color: #7fb8ad; }
   .mw-combo.open .mw-combo-btn { border-color: #14b8a6; box-shadow: 0 0 0 3px rgba(20,184,166,.15); }
@@ -825,7 +852,9 @@
     position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 60; min-width: 252px;
     background: #ffffff; border: 1px solid #cfdde2; border-radius: 13px; padding: 7px;
     box-shadow: 0 22px 44px -16px rgba(15,23,42,.35);
+    animation: mwDrop .14s ease-out;
   }
+  @keyframes mwDrop { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
   .mw-combo-drop[hidden] { display: none; }
   .mfy-pairs .mfy-field:first-of-type .mw-combo-drop { left: auto; right: 0; }
   .mfy-pairs .mfy-field:last-of-type .mw-combo-drop { right: auto; left: 0; }
@@ -836,23 +865,25 @@
   .mw-combo-search:focus { border-color: #14b8a6; }
   .mw-combo-search::placeholder { color: #94a3b8; }
   .mw-combo-list { max-height: 216px; overflow: auto; }
-  .mw-combo-item { padding: 9px 10px; border-radius: 9px; font-size: 13.5px; font-weight: 600; color: #334155; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mw-combo-item { padding: 8px 10px; border-radius: 9px; font-size: 13px; font-weight: 600; color: #334155; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background .12s ease, color .12s ease; }
   .mw-combo-item:hover { background: #e6f4f1; color: #0f172a; }
   .mw-combo-item.sel { background: linear-gradient(135deg, #0f766e, #1d6fb8); color: #fff; font-weight: 800; }
   .mw-combo-empty { padding: 10px; font-size: 12px; color: #64748b; text-align: center; }
-  .mfy-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+  .mfy-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
   .mfy-btn {
-    border: 1px solid transparent; border-radius: 12px; padding: 11px 20px;
-    font-size: 13.5px; font-weight: 800; cursor: pointer; transition: filter .15s ease, opacity .15s ease;
+    border: 1px solid transparent; border-radius: 12px; padding: 10px 18px;
+    font-size: 13px; font-weight: 800; cursor: pointer;
+    transition: filter .13s ease, opacity .13s ease, transform .13s ease, box-shadow .13s ease;
   }
-  .mfy-btn:hover:not(:disabled) { filter: brightness(1.07); }
+  .mfy-btn:hover:not(:disabled) { filter: brightness(1.07); transform: translateY(-1px); }
+  .mfy-btn:active:not(:disabled) { transform: translateY(0) scale(.985); }
   .mfy-btn:disabled { opacity: .4; cursor: not-allowed; }
   .mfy-btn.primary { background: linear-gradient(135deg, #2563eb, #0d9488); color: #fff; box-shadow: 0 8px 20px -10px rgba(37,99,235,.6); }
   .mfy-btn.danger { background: linear-gradient(135deg, #dc2626, #991b1b); color: #fff; box-shadow: 0 8px 20px -10px rgba(220,38,38,.6); }
   .mfy-btn.ghost { background: #ffffff; border-color: #b9d2c9; color: #155e57; }
   .mfy-btn.ghost:hover:not(:disabled) { background: #ecfdf5; }
-  .mfy-btn.sm { padding: 8px 13px; font-size: 12.5px; border-radius: 10px; }
-  .mfy-result { margin-top: 16px; border-top: 1px dashed #c3d8d2; padding-top: 14px; }
+  .mfy-btn.sm { padding: 7px 12px; font-size: 12px; border-radius: 10px; }
+  .mfy-result { margin-top: 13px; border-top: 1px dashed #c3d8d2; padding-top: 12px; }
   .mfy-sum { display: flex; gap: 7px; flex-wrap: wrap; margin: 0 0 10px; }
   .mfy-pill { padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 800; background: #eef2f7; color: #64748b; border: 1px solid #dbe3ea; }
   .mfy-pill.ok { background: #dcfce7; border-color: #bbf7d0; color: #15803d; }
@@ -864,31 +895,35 @@
     padding: 10px 12px; margin: 0 0 10px; font-size: 13px; font-weight: 700; color: #115e59;
   }
   .mfy-draft .num { font-family: Consolas, monospace; direction: ltr; font-size: 14px; color: #134e4a; }
-  .mfy-tablewrap { border: 1px solid #dbe7e3; border-radius: 13px; overflow: auto; max-height: 330px; background: #ffffff; }
-  .mfy-table { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 660px; }
-  .mfy-table th, .mfy-table td { padding: 10px; border-bottom: 1px solid #e6efec; text-align: right; vertical-align: top; color: #1e293b; }
+  .mfy-tablewrap { border: 1px solid #dbe7e3; border-radius: 13px; overflow: auto; max-height: 282px; background: #ffffff; }
+  .mfy-table { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 660px; line-height: 1.5; }
+  .mfy-table th, .mfy-table td { padding: 8px 9px; border-bottom: 1px solid #e6efec; text-align: right; vertical-align: top; color: #1e293b; }
   .mfy-table th { position: sticky; top: 0; background: #eef4f2; color: #52707c; font-size: 11.5px; font-weight: 800; z-index: 1; }
   .mfy-table tr:last-child td { border-bottom: 0; }
   .mfy-table tbody tr:hover td { background: #f3f8f7; }
   .mfy-table .awb { font-family: Consolas, monospace; font-weight: 700; color: #0369a1; direction: ltr; white-space: nowrap; }
   .mfy-sub { font-size: 11.5px; color: #64748b; margin-top: 2px; }
-  .mfy-steps { display: flex; flex-direction: column; gap: 4px; }
-  .mfy-step { display: inline-flex; align-items: center; gap: 5px; width: fit-content; padding: 3px 10px; border-radius: 9px; font-size: 11.5px; font-weight: 700; background: #ccfbf1; color: #115e59; }
+  .mfy-steps { display: flex; flex-direction: column; gap: 3px; }
+  .mfy-step { display: inline-flex; align-items: center; gap: 5px; width: fit-content; padding: 3px 9px; border-radius: 9px; font-size: 11.5px; font-weight: 700; background: #ccfbf1; color: #115e59; animation: mwStep .18s ease-out; }
+  @keyframes mwStep { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
   .mfy-step.bad { background: #fee2e2; color: #b91c1c; }
   .mfy-step.done { background: #dcfce7; color: #15803d; }
   .mfy-step.move { background: #e0e7ff; color: #3730a3; }
   .mfy-step.pod { background: #fef3c7; color: #92400e; }
   .mfy-step.fix { background: #dbeafe; color: #1d4ed8; }
-  .mfy-confirm { display: flex; align-items: flex-start; gap: 9px; margin-top: 12px; padding: 11px 13px; background: #ffffff; border: 1px solid #dbe7e3; border-radius: 12px; font-size: 12.5px; font-weight: 700; color: #1e293b; cursor: pointer; }
+  .mfy-confirm { display: flex; align-items: flex-start; gap: 9px; margin-top: 10px; padding: 10px 12px; background: #ffffff; border: 1px solid #dbe7e3; border-radius: 12px; font-size: 12.5px; font-weight: 700; color: #1e293b; cursor: pointer; }
   .mfy-confirm input { width: 18px; height: 18px; margin-top: 1px; accent-color: #0f766e; flex: none; }
   .mfy-opts { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 10px; }
   .mfy-opts label { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; color: #334155; cursor: pointer; }
   .mfy-opts input { width: 17px; height: 17px; accent-color: #0f766e; }
   .mfy-hint { font-size: 12px; color: #64748b; font-weight: 600; }
   .mfy-loglist { display: grid; gap: 8px; }
-  .mfy-logitem { width: 100%; text-align: right; border: 1px solid #dbe7e3; background: #ffffff; border-radius: 12px; padding: 10px 12px; font-size: 12.5px; font-weight: 700; cursor: pointer; color: #0f172a; }
-  .mfy-logitem:hover { background: #ecfdf5; border-color: #5eead4; }
+  .mfy-logitem { width: 100%; text-align: right; border: 1px solid #dbe7e3; background: #ffffff; border-radius: 12px; padding: 9px 11px; font-size: 12.5px; font-weight: 700; cursor: pointer; color: #0f172a; transition: background .13s ease, border-color .13s ease, transform .13s ease; }
+  .mfy-logitem:hover { background: #ecfdf5; border-color: #5eead4; transform: translateY(-1px); }
   .mfy-logitem span { display: block; font-size: 11.5px; color: #64748b; font-weight: 600; margin-top: 2px; }
+  .mfy-fixitem { cursor: default; }
+  .mfy-fixitem:hover { transform: none; }
+  .fix-awb { font-family: Consolas, "Courier New", monospace; direction: ltr; color: #0369a1; font-size: 13px; }
   .mfy-pre {
     margin: 12px 0 0; max-height: 340px; overflow: auto; white-space: pre-wrap; text-align: right;
     background: #f1f5f9; border: 1px solid #dbe3ea; color: #1e293b; border-radius: 12px; padding: 12px;
@@ -937,6 +972,7 @@
       <div class="mfy-body">
         <div class="mfy-tabs">
           <button class="mfy-tab active" data-tab="run">تشغيل</button>
+          <button class="mfy-tab" data-tab="fix">تصحيحات الفروع</button>
           <button class="mfy-tab" data-tab="log">السجل</button>
         </div>
 
@@ -1057,6 +1093,15 @@
               </div>
             </div>
           </div>
+        </section>
+
+        <section class="mfy-pane" data-pane="fix" hidden>
+          <div class="mfy-logbar">
+            <button class="mfy-btn ghost sm" id="mfy-fixDownload">تنزيل CSV</button>
+            <button class="mfy-btn ghost sm" id="mfy-fixClear">مسح السجل</button>
+            <span class="mfy-hint">كل شحنة وُجدت في فرع غير المحدد وتم تصحيح مسارها تلقائيًا.</span>
+          </div>
+          <div class="mfy-loglist" id="mfy-fixList"><span class="mfy-hint">لا توجد تصحيحات مسجلة بعد.</span></div>
         </section>
 
         <section class="mfy-pane" data-pane="log" hidden>
@@ -1583,6 +1628,74 @@
 
   /* -------------------------------- السجل ------------------------------- */
 
+  /* ------------------------- سجل تصحيحات الفروع ------------------------- */
+
+  function loadMisroutes() {
+    return lsGet(LS_MISROUTES, []);
+  }
+
+  function recordMisroute(entry) {
+    try {
+      const list = loadMisroutes();
+      entry.ts = new Date().toISOString();
+      entry.user = (state.meta && state.meta.user) || '';
+      list.unshift(entry);
+      lsSet(LS_MISROUTES, list.slice(0, 500));
+    } catch (e) {}
+  }
+
+  function misrouteWhen(iso) {
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleString('ar-EG', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  }
+
+  function renderMisroutes() {
+    const box = $('mfy-fixList');
+    if (!box) return;
+    const list = loadMisroutes();
+    if (!list.length) {
+      box.innerHTML = '<span class="mfy-hint">لا توجد تصحيحات مسجلة بعد.</span>';
+      return;
+    }
+    box.innerHTML = list.map(function (e) {
+      let html = '<div class="mfy-logitem mfy-fixitem">' +
+        '<span class="fix-awb">' + escapeHtml(e.awb) + '</span> — كانت في ' +
+        escapeHtml(e.foundLoc || '—') + ' / ' + escapeHtml(e.foundSec || '—') +
+        '<span>الإجراء: ' + escapeHtml(e.action || '') + ' ← ' +
+        escapeHtml(e.toLoc || '') + ' / ' + escapeHtml(e.toSec || '') +
+        ' · ' + escapeHtml(misrouteWhen(e.ts)) + '</span>';
+      if (e.manifest) {
+        html += '<span>المنافيست الأصلي: ' + escapeHtml(e.manifest) + '</span>';
+      }
+      html += '</div>';
+      return html;
+    }).join('');
+  }
+
+  function downloadMisroutes() {
+    const list = loadMisroutes();
+    if (!list.length) { toast('لا توجد تصحيحات مسجلة', true); return; }
+    const cell = function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; };
+    const head = ['التاريخ', 'المستخدم', 'رقم الشحنة', 'كانت في الفرع', 'كانت في القسم', 'المنافيست الأصلي', 'الإجراء', 'نُقلت إلى الفرع', 'نُقلت إلى القسم'];
+    const rows = list.map(function (e) {
+      return [misrouteWhen(e.ts), e.user || '', e.awb || '', e.foundLoc || '', e.foundSec || '', e.manifest || '', e.action || '', e.toLoc || '', e.toSec || ''].map(cell).join(',');
+    });
+    const csv = '\uFEFF' + head.map(cell).join(',') + '\r\n' + rows.join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const d = new Date();
+    const p2 = function (n) { return String(n).padStart(2, '0'); };
+    a.href = url;
+    a.download = 'manifest-misroute-fixes-' + d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate()) + '-' + p2(d.getHours()) + p2(d.getMinutes()) + '.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 3000);
+    toast('تم تنزيل سجل التصحيحات (' + list.length + ')');
+  }
+
   function loadLogs() {
     return lsGet(LS_LOGS, []);
   }
@@ -1672,6 +1785,8 @@
       if (tab.getAttribute('data-tab') === 'log') {
         renderLogs();
         if (state.selectedLog) openLogAt(loadLogs().indexOf(state.selectedLog));
+      } else if (tab.getAttribute('data-tab') === 'fix') {
+        renderMisroutes();
       }
     });
   });
@@ -1702,6 +1817,14 @@
     renderLogs();
     $('mfy-logText').hidden = true;
     toast('تم مسح السجل');
+  });
+
+  $('mfy-fixDownload').addEventListener('click', downloadMisroutes);
+  $('mfy-fixClear').addEventListener('click', function () {
+    if (!window.confirm('مسح سجل تصحيحات الفروع بالكامل؟')) return;
+    lsSet(LS_MISROUTES, []);
+    renderMisroutes();
+    toast('تم مسح سجل تصحيحات الفروع');
   });
 
   /* ================== زر الدخول في قائمة MAT Tool + الصلاحية ==================
@@ -2002,6 +2125,7 @@
   mwAttachWindowControls();
 
   renderLogs();
+  renderMisroutes();
   installEntryWatcher();
 
   console.info('[MAT Tool] Manifest Worker module installed (permission: ' + PERMISSION_FIELD + ').');
