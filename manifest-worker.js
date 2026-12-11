@@ -439,18 +439,18 @@
     if (!row.blocked && !transit) {
       const actualLocId = locIdByName(init, t.location);
       const currentSecId = secIdByName(init, t.section);
-      if (actualLocId == null || currentSecId == null) {
-        if (podInfo && podInfo.leave) {
-          row.skipLocation = true;
-          row.steps.push({
-            op: 'note',
-            label: 'حالة نهائية ثابتة وبدون فرع مسند — إضافة مباشرة',
-          });
-        } else if (actualLocId == null) {
-          row.blocked = 'فرع غير معروف لدى النظام: ' + t.location;
-        } else {
-          row.blocked = 'قسم غير معروف: ' + t.section;
-        }
+      if (actualLocId == null && currentSecId == null) {
+        // بدون فرع/قسم مسند ((not assigned)): تُرسل مباشرة إلى الوجهة المحددة
+        // من المستخدم دون خطوات نقل ودون خطأ — حالتها تُعالج في خطوة POD وحدها.
+        row.skipLocation = true;
+        row.steps.push({
+          op: 'note',
+          label: 'بدون فرع مسند — تُضاف مباشرة إلى الوجهة المحددة',
+        });
+      } else if (actualLocId == null) {
+        row.blocked = 'فرع غير معروف لدى النظام: ' + t.location;
+      } else if (currentSecId == null) {
+        row.blocked = 'قسم غير معروف: ' + t.section;
       } else if (actualLocId === from.loc && currentSecId === from.sec) {
         // وصلت بالفعل إلى الفرع والقسم المحددين
       } else if (actualLocId === from.loc) {
@@ -631,7 +631,7 @@
         ctx.log(row.awb, 'إضافة مباشرة دون تحقق من الفرع (حالة ثابتة)');
       }
 
-      const transit = row.skipLocation ? null : findTransit(t);
+      const transit = findTransit(t);
       if (transit) {
         if (transit.manifest.toLoc === from.loc) {
           await receive(transit.manifest.id, row.awb);
@@ -977,6 +977,20 @@
     font-family: Consolas, monospace; font-size: 12px; line-height: 1.75;
   }
   .mfy-logbar { display: flex; gap: 7px; margin-bottom: 10px; flex-wrap: wrap; }
+  .mfy-log-tools { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; margin-bottom: 9px; }
+  .mfy-log-search {
+    flex: 1 1 200px; min-width: 170px; padding: 8px 11px;
+    border: 1.5px solid #c9d8dd; border-radius: 10px; font-size: 13px; background: #ffffff; color: #0f172a; outline: none;
+    transition: border-color .15s ease, box-shadow .15s ease;
+  }
+  .mfy-log-search:focus { border-color: #14b8a6; box-shadow: 0 0 0 3px rgba(20,184,166,.14); }
+  .mfy-log-search::placeholder { color: #94a3b8; }
+  .mfy-log-count { display: block; margin: 2px 2px 9px; }
+  .mfy-log-day { font-size: 12px; font-weight: 800; color: #0f766e; margin: 11px 2px 7px; display: flex; align-items: center; gap: 9px; }
+  .mfy-log-day::after { content: ''; flex: 1; border-top: 1px dashed #c3d8d2; }
+  .mfy-logitem-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .mfy-logitem-time { font-size: 12px; color: #64748b; font-weight: 700; white-space: nowrap; }
+  .mfy-logitem-route { font-weight: 800; color: #134e4a; }
   .mfy-resize {
     position: absolute; right: 3px; bottom: 3px; width: 26px; height: 26px; z-index: 70;
     display: grid; place-items: end; padding: 2px 5px; color: #8fb8ad; font-size: 13px; line-height: 1;
@@ -1162,19 +1176,24 @@
         </section>
 
         <section class="mfy-pane" data-pane="fix" hidden>
-          <div class="mfy-logbar">
+          <div class="mfy-log-tools">
+            <input class="mfy-log-search" id="mfy-fixSearch" placeholder="ابحث برقم الشحنة أو الفرع أو الإجراء…">
+            <button class="mfy-btn ghost sm" id="mfy-fixRefresh" type="button">تحديث</button>
             <button class="mfy-btn ghost sm" id="mfy-fixDownload">تنزيل CSV</button>
             <button class="mfy-btn ghost sm" id="mfy-fixClear">مسح السجل</button>
-            <span class="mfy-hint">كل شحنة وُجدت في فرع غير المحدد وتم تصحيح مسارها تلقائيًا.</span>
           </div>
+          <span class="mfy-hint mfy-log-count" id="mfy-fixCount"></span>
           <div class="mfy-loglist" id="mfy-fixList"><span class="mfy-hint">لا توجد تصحيحات مسجلة بعد.</span></div>
         </section>
 
         <section class="mfy-pane" data-pane="log" hidden>
-          <div class="mfy-logbar">
+          <div class="mfy-log-tools">
+            <input class="mfy-log-search" id="mfy-logSearch" placeholder="ابحث برقم الشحنة أو الفرع أو المانيفست…">
+            <button class="mfy-btn ghost sm" id="mfy-logRefresh" type="button">تحديث</button>
             <button class="mfy-btn ghost sm" id="mfy-logDownload" disabled>تنزيل العملية المختارة</button>
             <button class="mfy-btn ghost sm" id="mfy-logClear">مسح السجل</button>
           </div>
+          <span class="mfy-hint mfy-log-count" id="mfy-logCount"></span>
           <div class="mfy-loglist" id="mfy-logList"><span class="mfy-hint">لا توجد عمليات بعد.</span></div>
           <pre class="mfy-pre" id="mfy-logText" hidden></pre>
         </section>
@@ -1833,27 +1852,71 @@
     return d.toLocaleString('ar-EG', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
   }
 
+  function mwDayKey(d) {
+    return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+  }
+  function mwDayLabel(iso) {
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    const today = new Date();
+    const yesterday = new Date(Date.now() - 86400000);
+    if (mwDayKey(d) === mwDayKey(today)) return 'اليوم';
+    if (mwDayKey(d) === mwDayKey(yesterday)) return 'أمس';
+    return d.toLocaleDateString('ar-EG', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
+  }
+  function mwTimeLabel(iso) {
+    const d = new Date(iso);
+    return isNaN(d.getTime()) ? '' : d.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+  }
+
   function renderMisroutes() {
     const box = $('mfy-fixList');
     if (!box) return;
-    const list = loadMisroutes();
-    if (!list.length) {
+    const all = loadMisroutes();
+    const countEl = $('mfy-fixCount');
+    const searchEl = $('mfy-fixSearch');
+    const q = normName(searchEl ? searchEl.value : '');
+    const entries = all.filter(function (e) {
+      if (!q) return true;
+      const hay = normName([e.awb, e.foundLoc, e.foundSec, e.action, e.toLoc, e.toSec, e.manifest].join(' '));
+      return hay.indexOf(q) >= 0;
+    }).slice().sort(function (a, b) { return new Date(b.ts) - new Date(a.ts); });
+
+    if (countEl) {
+      const takeIn = all.filter(function (e) { return String(e.action || '').indexOf('Take in here') >= 0; }).length;
+      const transfers = all.filter(function (e) { return String(e.action || '').indexOf('تحويل') >= 0; }).length;
+      countEl.textContent = all.length
+        ? ('إجمالي ' + all.length + ' تصحيحًا' + (entries.length !== all.length ? (' — تظهر ' + entries.length) : '') +
+           ' · Take in here: ' + takeIn + ' · تحويل بين الفروع: ' + transfers)
+        : '';
+    }
+    if (!all.length) {
       box.innerHTML = '<span class="mfy-hint">لا توجد تصحيحات مسجلة بعد.</span>';
       return;
     }
-    box.innerHTML = list.map(function (e) {
-      let html = '<div class="mfy-logitem mfy-fixitem">' +
-        '<span class="fix-awb">' + escapeHtml(e.awb) + '</span> — كانت في ' +
-        escapeHtml(e.foundLoc || '—') + ' / ' + escapeHtml(e.foundSec || '—') +
-        '<span>الإجراء: ' + escapeHtml(e.action || '') + ' ← ' +
-        escapeHtml(e.toLoc || '') + ' / ' + escapeHtml(e.toSec || '') +
-        ' · ' + escapeHtml(misrouteWhen(e.ts)) + '</span>';
+    if (!entries.length) {
+      box.innerHTML = '<span class="mfy-hint">لا توجد نتائج مطابقة للبحث.</span>';
+      return;
+    }
+    let html = '';
+    let lastKey = '';
+    entries.forEach(function (e) {
+      const key = mwDayKey(new Date(e.ts));
+      if (key !== lastKey) {
+        lastKey = key;
+        html += '<div class="mfy-log-day">' + escapeHtml(mwDayLabel(e.ts)) + '</div>';
+      }
+      html += '<div class="mfy-logitem mfy-fixitem">' +
+        '<div class="mfy-logitem-head"><span class="fix-awb">' + escapeHtml(e.awb) + '</span>' +
+        '<span class="mfy-logitem-time">' + escapeHtml(mwTimeLabel(e.ts)) + '</span></div>' +
+        '<span>كانت في: ' + escapeHtml(e.foundLoc || '—') + ' / ' + escapeHtml(e.foundSec || '—') + '</span>' +
+        '<span>الإجراء: ' + escapeHtml(e.action || '') + ' ← ' + escapeHtml(e.toLoc || '') + ' / ' + escapeHtml(e.toSec || '') + '</span>';
       if (e.manifest) {
         html += '<span>المنافيست الأصلي: ' + escapeHtml(e.manifest) + '</span>';
       }
       html += '</div>';
-      return html;
-    }).join('');
+    });
+    box.innerHTML = html;
   }
 
   function downloadMisroutes() {
@@ -1910,21 +1973,55 @@
 
   function renderLogs() {
     const logs = loadLogs();
+    const box = $('mfy-logList');
+    const countEl = $('mfy-logCount');
+    const searchEl = $('mfy-logSearch');
+    const q = normName(searchEl ? searchEl.value : '');
+    const entries = logs.map(function (run, i) { return { run: run, i: i }; }).filter(function (x) {
+      if (!q) return true;
+      const run = x.run;
+      const hay = normName([
+        run.fromName, run.toName,
+        run.draft ? run.draft.number : '',
+        (run.rows || []).map(function (r) { return r.awb; }).join(' '),
+      ].join(' '));
+      return hay.indexOf(q) >= 0;
+    }).sort(function (a, b) { return new Date(b.run.at) - new Date(a.run.at); });
+
+    if (countEl) {
+      countEl.textContent = logs.length
+        ? ('إجمالي ' + logs.length + ' عملية محفوظة' + (entries.length !== logs.length ? (' — تظهر ' + entries.length) : ''))
+        : '';
+    }
     if (!logs.length) {
-      $('mfy-logList').innerHTML = '<span class="mfy-hint">لا توجد عمليات بعد.</span>';
+      box.innerHTML = '<span class="mfy-hint">لا توجد عمليات بعد.</span>';
       $('mfy-logText').hidden = true;
       $('mfy-logDownload').disabled = true;
       return;
     }
-    $('mfy-logList').innerHTML = logs.map(function (run, i) {
-      const d = new Date(run.at);
-      const when = d.toLocaleString('ar-EG', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-      return '<div class="mfy-logitem" data-i="' + i + '" role="button" tabindex="0">' +
-        escapeHtml(when) + ' — ' + escapeHtml(run.fromName) + ' ← ' + escapeHtml(run.toName) +
+    if (!entries.length) {
+      box.innerHTML = '<span class="mfy-hint">لا توجد نتائج مطابقة للبحث.</span>';
+      return;
+    }
+    let html = '';
+    let lastKey = '';
+    entries.forEach(function (x) {
+      const run = x.run;
+      const key = mwDayKey(new Date(run.at));
+      if (key !== lastKey) {
+        lastKey = key;
+        html += '<div class="mfy-log-day">' + escapeHtml(mwDayLabel(run.at)) + '</div>';
+      }
+      html += '<div class="mfy-logitem" data-i="' + x.i + '" role="button" tabindex="0">' +
+        '<div class="mfy-logitem-head"><span class="mfy-logitem-route">' +
+        escapeHtml(run.fromName) + ' ← ' + escapeHtml(run.toName) + '</span>' +
+        '<span class="mfy-logitem-time">' + escapeHtml(mwTimeLabel(run.at)) + '</span></div>' +
         '<span>' + run.summary.ok + ' نجحت · ' + run.summary.failed + ' فشلت' +
-        (run.draft ? ' · ' + escapeHtml(run.draft.number) : '') + '</span>' +
-        '<button class="mfy-btn ghost sm mfy-log-xlsx" data-i="' + i + '" type="button">تنزيل Excel</button></div>';
-    }).join('');
+        (run.draft ? ' · ' + escapeHtml(run.draft.number) : '') +
+        ((run.rows && run.rows.length) ? ' · الشحنات: ' + escapeHtml(run.rows.slice(0, 3).map(function (r) { return r.awb; }).join(', ') + (run.rows.length > 3 ? '…' : '')) : '') + '</span>' +
+        '<button class="mfy-btn ghost sm mfy-log-xlsx" data-i="' + x.i + '" type="button">تنزيل Excel</button></div>';
+    });
+    box.innerHTML = html;
   }
 
   function openLogAt(i) {
@@ -2211,6 +2308,19 @@
 
   $('mfy-fixDownload').addEventListener('click', downloadMisroutes);
   $('mfy-xlsxDownload').addEventListener('click', function () { downloadRunXlsx(state.lastRun); });
+  $('mfy-logRefresh').addEventListener('click', function () {
+    state.selectedLog = null;
+    $('mfy-logText').hidden = true;
+    $('mfy-logDownload').disabled = true;
+    renderLogs();
+    toast('تم تحديث السجل');
+  });
+  $('mfy-logSearch').addEventListener('input', renderLogs);
+  $('mfy-fixRefresh').addEventListener('click', function () {
+    renderMisroutes();
+    toast('تم تحديث سجل التصحيحات');
+  });
+  $('mfy-fixSearch').addEventListener('input', renderMisroutes);
   $('mfy-fixClear').addEventListener('click', async function () {
     if (!(await mwConfirm('مسح سجل التصحيحات', 'مسح سجل تصحيحات الفروع بالكامل؟', 'مسح', true))) return;
     lsSet(LS_MISROUTES, []);
