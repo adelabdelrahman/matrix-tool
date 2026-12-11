@@ -2,7 +2,7 @@
  * بيتحمّل بعد core.js من mat-hidden-launcher.js، ومبيلمسش أي مود قديم:
  * لا بيغيّر window.fetch ولا adelMode ولا AP ولا أي دالة من أدوات MAT Tool.
  * الصلاحية: حقل manifestBuilderUsers في Firebase systemStatus (بيتتحكم فيه من admin/index).
- * الاسم والأيقونة مؤقتين — بيتعدلوا من هنا بس بعد التركيب.
+ * الاسم والأيقونة بيتعدلوا من MODULE_NAME / MODULE_ICON تحت.
  */
 (function () {
   'use strict';
@@ -11,9 +11,9 @@
 
   /* ======================== إعدادات سهلة التعديل ======================== */
 
-  const MODULE_NAME = 'موظف المنافيست'; // TODO: الاسم النهائي بعد التركيب
-  const MODULE_ICON = '📦';              // TODO: الأيقونة النهائية بعد التركيب
-  const MODULE_TAG = 'NEW';
+  const MODULE_NAME = 'Manifest Worker';
+  const MODULE_ICON = '📦';
+  const MODULE_TAG = 'AUTO';
 
   const PERMISSION_FIELD = 'manifestBuilderUsers';
   const FIREBASE_STATUS_URL = 'https://matrix-tool-admin-default-rtdb.firebaseio.com/systemStatus.json';
@@ -30,6 +30,7 @@
 
   const LS_LOGS = 'matmw_logs_v1';
   const LS_LAST = 'matmw_last_v1';
+  const LS_GEOM = 'matmw_geom_v1';
 
   /* ============================== تخزين ================================ */
 
@@ -159,6 +160,24 @@
     const s = (init.sectionNames || []).find(function (x) { return x.name === name; });
     return s ? s.id : null;
   }
+  function normName(v) {
+    return String(v || '').normalize('NFKC').toLowerCase()
+      .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+      .replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ؤ/g, 'و').replace(/ة/g, 'ه')
+      .replace(/\s+/g, ' ').trim();
+  }
+  function locIdByName(init, name) {
+    var n = normName(name).replace(/^فرع\s*/, '');
+    if (!n) return null;
+    var found = (init.locations || []).find(function (x) {
+      return normName(x.name).replace(/^فرع\s*/, '') === n;
+    });
+    return found ? found.id : null;
+  }
+  function canResolve(init) {
+    return !!(init && init.perms && init.perms.CanResolve);
+  }
+
   function statusName(id) {
     const s = (_statuses || []).find(function (x) { return Number(x.StatusID) === Number(id); });
     return s ? s.StatusName : '#' + id;
@@ -255,24 +274,29 @@
     return mf('add', { id: id, awbs: awbs.join(' '), move: !!move });
   }
 
-  async function internalTransfer(awbs, loc, fromSec, toSec) {
+  async function transferBetween(awbs, fromLoc, fromSec, toLoc, toSec, notes) {
     const h = await createDraft(
-      { loc: loc, sec: fromSec },
-      { loc: loc, sec: toSec },
-      'تحويل داخلي تلقائي'
+      { loc: fromLoc, sec: fromSec },
+      { loc: toLoc, sec: toSec },
+      notes || 'تحويل تلقائي'
     );
     let res;
     try {
       res = await addToDraft(h.id, awbs, false);
     } catch (e) {
-      try { await mf('cancel', { id: h.id, reason: 'فشل التحويل الداخلي' }); } catch (x) {}
+      try { await mf('cancel', { id: h.id, reason: 'فشل التحويل' }); } catch (x) {}
       throw e;
+    }
+    if (!(res.added || []).length) {
+      try {
+        res = await addToDraft(h.id, awbs, true);
+      } catch (e) {}
     }
     const added = (res.added || []).map(function (x) {
       return String(x && x.billId != null ? x.billId : x);
     });
     if (!added.length) {
-      const msg = (res.errors && res.errors[0] && res.errors[0].message) || 'لم تُضف أي شحنة للتحويل الداخلي';
+      const msg = (res.errors && res.errors[0] && res.errors[0].message) || 'لم تُضف أي شحنة للتحويل';
       try { await mf('cancel', { id: h.id, reason: 'لا توجد شحنات قابلة للنقل' }); } catch (x) {}
       throw new Error(msg);
     }
@@ -281,7 +305,24 @@
     for (const awb of added) {
       try { await receive(h.id, awb); } catch (e) { failed.push(awb); }
     }
+    if (failed.length === added.length) {
+      throw new Error('التحويل اتعمل (' + h.number + ') لكن الاستلام فشل');
+    }
     return { number: h.number, added: added, failed: failed };
+  }
+
+  async function internalTransfer(awbs, loc, fromSec, toSec) {
+    return transferBetween(awbs, loc, fromSec, loc, toSec, 'تحويل داخلي تلقائي');
+  }
+
+  // «Take in here» من نظام Manifest نفسه: الشحنة وصلت فرعك فعليًا رغم إنها مبعوتة فرع تاني.
+  // سطرها على التحويل الأصلي بيتقفل MISROUTED وبتبقى مخزون فرعك في القسم المختار.
+  async function takeInHere(awb, sectionId) {
+    return mf('redirect', {
+      awb: String(awb),
+      sectionId: String(sectionId),
+      note: 'Manifest Worker: shipment taken in to the selected branch/section',
+    });
   }
 
   async function findTargetDraft(from, to) {
@@ -338,29 +379,79 @@
       return row;
     }
 
+    const resolveOk = canResolve(init);
+    const ownLoc = init.location;
     const transit = findTransit(t);
+    let handledByFix = false;
+
     if (transit) {
-      if (transit.manifest.toLoc !== from.loc) {
-        row.blocked = 'في الطريق إلى ' + transit.manifest.to + ' (' + transit.manifest.number + ') — مش لفرعك';
-      } else {
+      if (transit.manifest.toLoc === from.loc) {
         row.steps.push({
           op: 'receive',
           label: 'استلام من ' + transit.manifest.number,
         });
+        if (transit.manifest.toSec !== from.sec) {
+          row.steps.push({
+            op: 'section',
+            label: 'تحويل داخلي: ' + secName(init, transit.manifest.toSec) + ' → ' + secName(init, from.sec),
+          });
+        }
+        handledByFix = true;
+      } else if (resolveOk) {
+        row.steps.push({
+          op: 'redirect',
+          label: 'Take in here — إدخالها هنا في ' + secName(init, from.sec),
+        });
+        if (ownLoc !== from.loc) {
+          row.steps.push({
+            op: 'transfer',
+            label: 'تحويل: ' + locName(init, ownLoc) + ' → ' + locName(init, from.loc),
+          });
+        }
+        handledByFix = true;
+      } else {
+        row.blocked = 'في الطريق إلى ' + transit.manifest.to + ' (' + transit.manifest.number + ') — ومفيش صلاحية Take in here لإدخالها هنا';
       }
     }
 
-    if (!row.blocked && !transit && t.location !== locName(init, from.loc)) {
-      row.blocked = 'موجودة في ' + t.location + ' / ' + t.section + ' — مش في الفرع المختار';
-    }
-
-    const currentSec = secIdByName(init, t.section);
-    const effectiveSec = transit ? transit.manifest.toSec : currentSec;
-    if (!row.blocked && effectiveSec != null && effectiveSec !== from.sec) {
-      row.steps.push({
-        op: 'section',
-        label: 'تحويل داخلي: ' + secName(init, effectiveSec) + ' → ' + secName(init, from.sec),
-      });
+    if (!row.blocked && !transit) {
+      const actualLocId = locIdByName(init, t.location);
+      const currentSecId = secIdByName(init, t.section);
+      if (actualLocId == null) {
+        row.blocked = 'فرع غير معروف من السيستم: ' + t.location;
+      } else if (currentSecId == null) {
+        row.blocked = 'قسم غير معروف: ' + t.section;
+      } else if (actualLocId === from.loc && currentSecId === from.sec) {
+        // وصلت بالفعل للفرع والقسم المختارين
+      } else if (actualLocId === from.loc) {
+        row.steps.push({
+          op: 'section',
+          label: 'تحويل داخلي: ' + t.section + ' → ' + secName(init, from.sec),
+        });
+        handledByFix = true;
+      } else if (resolveOk && from.loc === ownLoc) {
+        row.steps.push({
+          op: 'redirect',
+          label: 'Take in here من ' + t.location + ' / ' + t.section + ' ← ' + secName(init, from.sec),
+        });
+        handledByFix = true;
+      } else if (resolveOk) {
+        row.steps.push({
+          op: 'redirect',
+          label: 'Take in here في ' + locName(init, ownLoc) + ' / ' + secName(init, from.sec),
+        });
+        row.steps.push({
+          op: 'transfer',
+          label: 'تحويل: ' + locName(init, ownLoc) + ' → ' + locName(init, from.loc) + ' / ' + secName(init, from.sec),
+        });
+        handledByFix = true;
+      } else {
+        row.steps.push({
+          op: 'transfer',
+          label: 'نقل من ' + t.location + ' / ' + t.section + ' → ' + locName(init, from.loc) + ' / ' + secName(init, from.sec),
+        });
+        handledByFix = true;
+      }
     }
 
     try {
@@ -388,7 +479,7 @@
     }
 
     const others = findOtherDrafts(t, targetDraftId);
-    if (!row.blocked && others.length) {
+    if (!row.blocked && others.length && !handledByFix) {
       row.steps.push({
         op: 'move',
         label: 'نقل من مسودة ' + others[0].manifest.number,
@@ -417,6 +508,79 @@
       return result;
     }
 
+    const resolveOk = canResolve(init);
+
+    function atFrom(tt) {
+      return locIdByName(init, tt.location) === from.loc &&
+        secIdByName(init, tt.section) === from.sec;
+    }
+
+    // يوصل الشحنة للفرع والقسم المختارين بأي طريقة متاحة، ويرجع لما تتأكد من السيستم.
+    async function ensureAtFrom(depth) {
+      let tt = await track(row.awb);
+      if (atFrom(tt)) return tt;
+
+      const aLoc = locIdByName(init, tt.location);
+      const aSec = secIdByName(init, tt.section);
+      if (aLoc == null) throw new Error('فرع غير معروف من السيستم: ' + tt.location);
+      if (aSec == null) throw new Error('قسم غير معروف: ' + tt.section);
+
+      if (aLoc === from.loc) {
+        try {
+          const tr = await internalTransfer([row.awb], from.loc, aSec, from.sec);
+          result.actions.push('تحويل داخلي ' + tr.number);
+          ctx.log(row.awb, 'تحويل داخلي: ' + tt.section + ' → ' + secName(init, from.sec) + ' (' + tr.number + ')');
+          return await track(row.awb);
+        } catch (e) {
+          if (depth >= 2) throw e;
+          const draftNow = ctx.getDraft();
+          const others = findOtherDrafts(tt, draftNow ? draftNow.id : null);
+          if (!others.length) throw e;
+          const line = others[0].line || {};
+          const billId = line.billId != null ? line.billId : (line.Bill_ID != null ? line.Bill_ID : row.awb);
+          await mf('remove', { id: others[0].manifest.id, billId: billId });
+          ctx.log(row.awb, 'فصل من مسودة ' + others[0].manifest.number, 'warn');
+          return ensureAtFrom(depth + 1);
+        }
+      }
+
+      // فرع مختلف: جرّب Take in here الأول لو متاح، وإلا تحويل من فرع الشحنة الحالي.
+      let takeErr = null;
+      if (resolveOk) {
+        try {
+          await takeInHere(row.awb, from.sec);
+          result.actions.push('Take in here');
+          ctx.log(row.awb, 'أُدخلت هنا (Take in here) من ' + tt.location + ' / ' + tt.section + ' ← ' + secName(init, from.sec));
+          tt = await track(row.awb);
+          if (atFrom(tt)) return tt;
+          const a2Loc = locIdByName(init, tt.location);
+          const a2Sec = secIdByName(init, tt.section);
+          if (a2Loc == null || a2Sec == null) {
+            throw new Error('Take in here تم لكن الموقع بعدها مش معروف: ' + tt.location);
+          }
+          const tr2 = await transferBetween([row.awb], a2Loc, a2Sec, from.loc, from.sec, 'نقل تلقائي إلى الفرع المختار');
+          result.actions.push('تحويل ' + tr2.number);
+          ctx.log(row.awb, 'تحويل: ' + tt.location + ' / ' + tt.section + ' → ' + locName(init, from.loc) + ' / ' + secName(init, from.sec) + ' (' + tr2.number + ')');
+          return await track(row.awb);
+        } catch (e) {
+          takeErr = e;
+          ctx.log(row.awb, 'تنبيه Take in here: ' + e.message, 'warn');
+        }
+      }
+
+      try {
+        const tr = await transferBetween([row.awb], aLoc, aSec, from.loc, from.sec, 'نقل تلقائي إلى الفرع المختار');
+        result.actions.push('تحويل ' + tr.number);
+        ctx.log(row.awb, 'تحويل: ' + tt.location + ' / ' + tt.section + ' → ' + locName(init, from.loc) + ' / ' + secName(init, from.sec) + ' (' + tr.number + ')');
+        return await track(row.awb);
+      } catch (e) {
+        throw new Error(
+          'تعذر نقل الشحنة من ' + tt.location + ' / ' + tt.section + ' إلى الفرع المختار' +
+          (takeErr ? ' (Take in here: ' + takeErr.message + ')' : '') + ' — ' + e.message
+        );
+      }
+    }
+
     try {
       if (row.blocked) throw new Error(row.blocked);
 
@@ -424,46 +588,28 @@
 
       const transit = findTransit(t);
       if (transit) {
-        if (transit.manifest.toLoc !== from.loc) {
-          throw new Error('في الطريق إلى ' + transit.manifest.to + ' (' + transit.manifest.number + ')');
+        if (transit.manifest.toLoc === from.loc) {
+          await receive(transit.manifest.id, row.awb);
+          result.actions.push('استلام من ' + transit.manifest.number);
+          ctx.log(row.awb, 'استلام من ' + transit.manifest.number);
+        } else if (resolveOk) {
+          try {
+            await takeInHere(row.awb, from.sec);
+            result.actions.push('Take in here');
+            ctx.log(row.awb, 'أُدخلت هنا (Take in here) بدل الاستلام من ' + transit.manifest.number);
+          } catch (e) {
+            ctx.log(row.awb, 'فشل Take in here: ' + e.message, 'error');
+            throw new Error('فشل Take in here بدل ' + transit.manifest.number + ': ' + e.message);
+          }
+        } else {
+          throw new Error('في الطريق إلى ' + transit.manifest.to + ' (' + transit.manifest.number + ') ومفيش صلاحية Take in here');
         }
-        await receive(transit.manifest.id, row.awb);
-        result.actions.push('استلام من ' + transit.manifest.number);
-        ctx.log(row.awb, 'استلام من ' + transit.manifest.number);
         t = await track(row.awb);
       }
 
-      if (t.location !== locName(init, from.loc)) {
-        throw new Error('موجودة في ' + t.location + ' / ' + t.section + ' — مش في الفرع المختار');
-      }
-
-      const currentSec = secIdByName(init, t.section);
-      if (currentSec == null) throw new Error('قسم غير معروف: ' + t.section);
-
-      if (currentSec !== from.sec) {
-        const draftNow = ctx.getDraft();
-        const others = findOtherDrafts(t, draftNow ? draftNow.id : null);
-        try {
-          const tr = await internalTransfer([row.awb], from.loc, currentSec, from.sec);
-          result.actions.push('تحويل داخلي ' + tr.number);
-          ctx.log(row.awb, 'تحويل داخلي: ' + t.section + ' → ' + secName(init, from.sec) + ' (' + tr.number + ')');
-        } catch (e) {
-          if (!others.length) throw e;
-          const line = others[0].line || {};
-          const billId = line.billId != null ? line.billId : (line.Bill_ID != null ? line.Bill_ID : row.awb);
-          await mf('remove', { id: others[0].manifest.id, billId: billId });
-          ctx.log(row.awb, 'فصل من مسودة ' + others[0].manifest.number, 'warn');
-          t = await track(row.awb);
-          const sec2 = secIdByName(init, t.section);
-          if (sec2 == null) throw new Error('قسم غير معروف: ' + t.section);
-          const tr = await internalTransfer([row.awb], from.loc, sec2, from.sec);
-          result.actions.push('تحويل داخلي ' + tr.number);
-          ctx.log(row.awb, 'تحويل داخلي: ' + t.section + ' → ' + secName(init, from.sec) + ' (' + tr.number + ')');
-        }
-        t = await track(row.awb);
-        if (secIdByName(init, t.section) !== from.sec) {
-          throw new Error('التحويل الداخلي لم يصل للقسم المطلوب (بعد التحويل: ' + t.section + ')');
-        }
+      t = await ensureAtFrom(0);
+      if (!atFrom(t)) {
+        throw new Error('الشحنة لسه مش في الفرع/القسم المختار (الحالي: ' + t.location + ' / ' + t.section + ')');
       }
 
       try {
@@ -480,6 +626,7 @@
         ctx.log(row.awb, 'تنبيه POD: ' + e.message, 'warn');
       }
 
+      t = await track(row.awb);
       const draft = await ctx.ensureDraft();
       const others = findOtherDrafts(t, draft.id);
       const move = others.length > 0;
@@ -592,144 +739,197 @@
   const CSS = `
   :host { all: initial; }
   * { box-sizing: border-box; }
+  ::-webkit-scrollbar { width: 9px; height: 9px; }
+  ::-webkit-scrollbar-track { background: #0a1220; border-radius: 8px; }
+  ::-webkit-scrollbar-thumb { background: #2b4165; border-radius: 8px; }
+  ::-webkit-scrollbar-thumb:hover { background: #3b5a8a; }
   .mfy-wrap {
     position: fixed; inset: 0; z-index: 2147483000; pointer-events: none;
-    direction: rtl; font-family: "Segoe UI", Tahoma, Arial, sans-serif; color: #0f172a;
+    direction: rtl; font-family: "Segoe UI", Tahoma, Arial, sans-serif; color: #e5edf7;
   }
   .mfy-wrap button, .mfy-wrap input, .mfy-wrap select, .mfy-wrap textarea {
     font-family: inherit; color: inherit;
   }
   .mfy-panel {
     position: fixed; right: 18px; top: 76px; bottom: auto; left: auto; pointer-events: auto;
-    width: min(800px, calc(100vw - 36px)); max-height: min(calc(100vh - 94px), 920px);
+    width: min(840px, calc(100vw - 24px)); height: min(84vh, 880px); max-height: calc(100vh - 94px);
     display: none; flex-direction: column; overflow: hidden;
-    background: #fff; border: 1px solid #dbe5e2; border-radius: 18px;
-    box-shadow: 0 30px 80px -30px rgba(15, 23, 42, .55);
+    background: linear-gradient(165deg, #101b2e 0%, #0b1424 100%);
+    border: 1px solid #2b3d5c; border-radius: 16px;
+    box-shadow: 0 30px 80px -24px rgba(0,0,0,.7), 0 0 0 1px rgba(45,212,191,.06);
   }
-  .mfy-wrap.open .mfy-panel { display: flex; }
+  .mfy-wrap.open .mfy-panel { display: flex; animation: mwIn .18s ease-out; }
+  @keyframes mwIn { from { opacity: 0; transform: translateY(8px) scale(.99); } to { opacity: 1; transform: none; } }
+  .mfy-panel.mw-max { left: 10px !important; right: 10px !important; top: 10px !important; width: auto !important; height: calc(100vh - 20px) !important; max-height: none !important; }
   .mfy-head {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    padding: 12px 16px; background: linear-gradient(135deg, #0f766e, #139e92); color: #fff;
-    flex: none;
+    padding: 11px 14px; color: #fff; flex: none; cursor: grab; touch-action: none; user-select: none;
+    background: linear-gradient(115deg, #0f2748 0%, #0d3b4a 55%, #0f766e 100%);
+    border-bottom: 1px solid #2b4a66;
   }
+  .mfy-head.grabbing { cursor: grabbing; }
   .mfy-head .t { display: flex; align-items: center; gap: 10px; min-width: 0; }
-  .mfy-head .dot { width: 9px; height: 9px; border-radius: 50%; background: #a7f3d0; flex: none; box-shadow: 0 0 0 3px rgba(167,243,208,.2); }
-  .mfy-head .dot.bad { background: #fecaca; box-shadow: 0 0 0 3px rgba(254,202,202,.2); }
-  .mfy-head b { display: block; font-size: 14px; font-weight: 800; }
-  .mfy-head small { display: block; font-size: 11px; opacity: .85; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 420px; }
+  .mw-logo {
+    width: 37px; height: 37px; flex: none; border-radius: 11px; display: grid; place-items: center;
+    background: linear-gradient(145deg, #14b8a6, #2563eb); font-size: 18px;
+    box-shadow: 0 6px 16px -6px rgba(20,184,166,.7), inset 0 1px 0 rgba(255,255,255,.25);
+  }
+  .mfy-head .dot { width: 8px; height: 8px; border-radius: 50%; background: #34d399; flex: none; box-shadow: 0 0 0 3px rgba(52,211,153,.18); }
+  .mfy-head .dot.bad { background: #f87171; box-shadow: 0 0 0 3px rgba(248,113,113,.18); }
+  .mfy-head b { display: block; font-size: 15px; font-weight: 800; letter-spacing: .2px; direction: ltr; text-align: right; }
+  .mfy-head small { display: block; font-size: 11px; color: #a5c4e8; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 430px; }
   .mfy-head .btns { display: flex; gap: 6px; flex: none; }
   .mfy-head .btns button {
-    width: 30px; height: 30px; border-radius: 9px; border: 1px solid rgba(255,255,255,.28);
-    background: rgba(255,255,255,.12); color: #fff; font-size: 14px; cursor: pointer;
+    width: 31px; height: 31px; border-radius: 9px; border: 1px solid rgba(255,255,255,.16);
+    background: rgba(255,255,255,.07); color: #dbeafe; font-size: 14px; cursor: pointer; line-height: 1;
   }
-  .mfy-head .btns button:hover { background: rgba(255,255,255,.22); }
-  .mfy-body { overflow: auto; padding: 14px 16px 16px; }
-  .mfy-tabs { display: flex; gap: 6px; margin: 0 0 14px; border-bottom: 1px solid #e7eeec; padding-bottom: 10px; }
+  .mfy-head .btns button:hover { background: rgba(255,255,255,.16); }
+  .mfy-body { overflow: auto; padding: 13px 15px 15px; flex: 1; min-height: 0; }
+  .mfy-tabs { display: flex; gap: 4px; margin: 0 0 13px; background: #0a1322; border: 1px solid #22354f; border-radius: 12px; padding: 4px; }
   .mfy-tab {
-    border: 1px solid #e2e8e6; background: #f8fafc; color: #475569;
+    flex: 1; border: 1px solid transparent; background: transparent; color: #8fa6c4;
     padding: 7px 14px; border-radius: 9px; font-size: 12px; font-weight: 800; cursor: pointer;
   }
-  .mfy-tab.active { background: #0f766e; border-color: #0f766e; color: #fff; }
+  .mfy-tab.active { background: linear-gradient(135deg, #0f766e, #1d6fb8); color: #fff; box-shadow: 0 4px 12px -4px rgba(15,118,110,.7); }
   .mfy-pane[hidden] { display: none; }
-  .mfy-lbl { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 800; margin: 0 0 6px; }
-  .mfy-lbl .muted { font-weight: 600; }
-  .mfy-muted { color: #64748b; font-size: 11.5px; font-weight: 600; }
+  .mfy-lbl { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 800; color: #cfe3ff; margin: 0 0 6px; }
+  .mfy-lbl .side { display: inline-flex; align-items: center; gap: 7px; }
+  .mfy-muted { color: #7e97b8; font-size: 11.5px; font-weight: 600; }
   .mfy-ta {
-    width: 100%; min-height: 78px; resize: vertical; padding: 10px 12px;
-    border: 1.5px solid #e2e8e6; border-radius: 11px; outline: none;
+    width: 100%; min-height: 72px; resize: vertical; padding: 10px 12px;
+    border: 1.5px solid #2b3f5f; border-radius: 12px; outline: none;
     font-family: Consolas, "Courier New", monospace !important; font-size: 13px; line-height: 1.7;
-    background: #fbfdfc; direction: ltr; text-align: left;
+    background: #081020; color: #eaf4ff; direction: ltr; text-align: left;
   }
-  .mfy-ta:focus, .mfy-sel:focus { border-color: #5eead4; box-shadow: 0 0 0 3px rgba(20,184,166,.14); }
-  .mfy-pairs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
-  .mfy-field { background: #fbfdfc; border: 1px solid #e6edeb; border-radius: 12px; padding: 9px 10px 10px; min-width: 0; }
-  .mfy-field .cap { font-size: 11px; font-weight: 800; color: #115e59; margin: 0 0 6px; }
+  .mfy-ta:focus { border-color: #2dd4bf; box-shadow: 0 0 0 3px rgba(45,212,191,.15); }
+  .mfy-ta::placeholder { color: #4d688f; }
+  .mfy-pairs { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: stretch; margin-top: 12px; }
+  .mfy-field { background: rgba(255,255,255,.03); border: 1px solid #22354f; border-radius: 14px; padding: 9px 10px 11px; min-width: 0; }
+  .mfy-field .cap { font-size: 11px; font-weight: 800; color: #5eead4; letter-spacing: .3px; margin: 0 0 7px; }
   .mfy-selrow { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
-  .mfy-mini { display: block; font-size: 10.5px; color: #64748b; font-weight: 700; margin: 0 0 3px; }
-  .mfy-sel {
-    width: 100%; border: 1.5px solid #e2e8e6; border-radius: 8px; padding: 7px 8px;
-    font-size: 12px; background: #fff; outline: none;
+  .mfy-mini { display: block; font-size: 10.5px; color: #7e97b8; font-weight: 700; margin: 0 0 4px; }
+  .mw-swap {
+    align-self: center; width: 38px; height: 38px; border-radius: 50%; cursor: pointer; font-size: 16px;
+    border: 1px solid #2dd4bf; color: #5eead4; background: #0a2e2b;
+    box-shadow: 0 6px 16px -8px rgba(45,212,191,.8);
   }
+  .mw-swap:hover { background: #0f766e; color: #fff; }
+  .mw-combo { position: relative; }
+  .mw-combo-btn {
+    width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    background: #0a1526; border: 1.5px solid #2b3f5f; border-radius: 10px; padding: 8px 10px;
+    font-size: 12px; font-weight: 700; color: #e5edf7; cursor: pointer; outline: none; min-height: 36px;
+  }
+  .mw-combo-btn:hover { border-color: #3b5a8a; }
+  .mw-combo.open .mw-combo-btn { border-color: #2dd4bf; box-shadow: 0 0 0 3px rgba(45,212,191,.14); }
+  .mw-combo-val { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mw-combo-caret { color: #7dd3fc; flex: none; transition: transform .15s ease; font-size: 11px; }
+  .mw-combo.open .mw-combo-caret { transform: rotate(180deg); }
+  .mw-combo-drop {
+    position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 60;
+    background: #0d1a2e; border: 1px solid #2b3f5f; border-radius: 12px; padding: 6px;
+    box-shadow: 0 22px 44px -16px rgba(0,0,0,.75);
+  }
+  .mw-combo-drop[hidden] { display: none; }
+  .mw-combo-search {
+    width: 100%; padding: 7px 9px; margin-bottom: 6px; outline: none;
+    background: #081020; border: 1.5px solid #2b3f5f; border-radius: 9px; font-size: 12px; color: #eaf4ff;
+  }
+  .mw-combo-search:focus { border-color: #2dd4bf; }
+  .mw-combo-search::placeholder { color: #4d688f; }
+  .mw-combo-list { max-height: 208px; overflow: auto; }
+  .mw-combo-item { padding: 7px 9px; border-radius: 8px; font-size: 12px; font-weight: 600; color: #c9d8ee; cursor: pointer; }
+  .mw-combo-item:hover { background: #14304d; color: #fff; }
+  .mw-combo-item.sel { background: linear-gradient(135deg, #0f766e, #1d6fb8); color: #fff; font-weight: 800; }
+  .mw-combo-empty { padding: 9px; font-size: 11.5px; color: #7e97b8; text-align: center; }
   .mfy-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 13px; }
   .mfy-btn {
-    border: 1px solid transparent; border-radius: 10px; padding: 9px 16px;
-    font-size: 12.5px; font-weight: 800; cursor: pointer; transition: background .15s ease, opacity .15s ease;
+    border: 1px solid transparent; border-radius: 11px; padding: 9px 17px;
+    font-size: 12.5px; font-weight: 800; cursor: pointer; transition: filter .15s ease, opacity .15s ease;
   }
-  .mfy-btn:disabled { opacity: .45; cursor: not-allowed; }
-  .mfy-btn.primary { background: #0f766e; color: #fff; }
-  .mfy-btn.primary:hover:not(:disabled) { background: #115e59; }
-  .mfy-btn.danger { background: #b91c1c; color: #fff; }
-  .mfy-btn.danger:hover:not(:disabled) { background: #991b1b; }
-  .mfy-btn.ghost { background: #fff; border-color: #e2e8e6; color: #0f172a; }
-  .mfy-btn.ghost:hover:not(:disabled) { background: #f8fafc; }
-  .mfy-btn.sm { padding: 7px 11px; font-size: 11.5px; border-radius: 9px; }
-  .mfy-result { margin-top: 15px; border-top: 1px dashed #e2e8e6; padding-top: 13px; }
+  .mfy-btn:hover:not(:disabled) { filter: brightness(1.14); }
+  .mfy-btn:disabled { opacity: .4; cursor: not-allowed; }
+  .mfy-btn.primary { background: linear-gradient(135deg, #2563eb, #0d9488); color: #fff; box-shadow: 0 8px 20px -10px rgba(37,99,235,.8); }
+  .mfy-btn.danger { background: linear-gradient(135deg, #dc2626, #991b1b); color: #fff; box-shadow: 0 8px 20px -10px rgba(220,38,38,.8); }
+  .mfy-btn.ghost { background: transparent; border-color: #33507a; color: #cfe3ff; }
+  .mfy-btn.sm { padding: 6px 11px; font-size: 11.5px; border-radius: 9px; }
+  .mfy-result { margin-top: 15px; border-top: 1px dashed #2b3f5f; padding-top: 13px; }
   .mfy-sum { display: flex; gap: 7px; flex-wrap: wrap; margin: 0 0 10px; }
-  .mfy-pill { padding: 4px 9px; border-radius: 999px; font-size: 11px; font-weight: 800; background: #f1f5f9; color: #64748b; }
-  .mfy-pill.ok { background: #dcfce7; color: #15803d; }
-  .mfy-pill.bad { background: #fee2e2; color: #b91c1c; }
-  .mfy-pill.warn { background: #fef3c7; color: #92400e; }
+  .mfy-pill { padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 800; background: #1e293b; color: #94a3b8; border: 1px solid #2b3f5f; }
+  .mfy-pill.ok { background: #064e3b; border-color: #065f46; color: #6ee7b7; }
+  .mfy-pill.bad { background: #4c0519; border-color: #881337; color: #fda4af; }
+  .mfy-pill.warn { background: #451a03; border-color: #92400e; color: #fcd34d; }
   .mfy-draft {
     display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
-    background: #f0fdfa; border: 1px solid #99f6e4; border-radius: 10px;
-    padding: 9px 11px; margin: 0 0 10px; font-size: 12px; font-weight: 700; color: #115e59;
+    background: rgba(13,84,80,.35); border: 1px solid #115e59; border-radius: 11px;
+    padding: 9px 11px; margin: 0 0 10px; font-size: 12px; font-weight: 700; color: #99f6e4;
   }
-  .mfy-draft .num { font-family: Consolas, monospace; direction: ltr; font-size: 13px; }
-  .mfy-tablewrap { border: 1px solid #e2e8e6; border-radius: 10px; overflow: auto; max-height: 300px; }
+  .mfy-draft .num { font-family: Consolas, monospace; direction: ltr; font-size: 13px; color: #ccfbf1; }
+  .mfy-tablewrap { border: 1px solid #22354f; border-radius: 12px; overflow: auto; max-height: 320px; background: #0a1424; }
   .mfy-table { width: 100%; border-collapse: collapse; font-size: 11.5px; min-width: 660px; }
-  .mfy-table th, .mfy-table td { padding: 8px 9px; border-bottom: 1px solid #eef3f1; text-align: right; vertical-align: top; }
-  .mfy-table th { position: sticky; top: 0; background: #f8fafc; color: #64748b; font-size: 10.5px; font-weight: 800; z-index: 1; }
+  .mfy-table th, .mfy-table td { padding: 8px 9px; border-bottom: 1px solid #16283f; text-align: right; vertical-align: top; color: #dbe7f7; }
+  .mfy-table th { position: sticky; top: 0; background: #0f2038; color: #8fb8dd; font-size: 10.5px; font-weight: 800; z-index: 1; }
   .mfy-table tr:last-child td { border-bottom: 0; }
-  .mfy-table .awb { font-family: Consolas, monospace; font-weight: 700; direction: ltr; white-space: nowrap; }
-  .mfy-sub { font-size: 10.5px; color: #64748b; margin-top: 2px; }
+  .mfy-table tbody tr:hover td { background: #0e1d33; }
+  .mfy-table .awb { font-family: Consolas, monospace; font-weight: 700; color: #7dd3fc; direction: ltr; white-space: nowrap; }
+  .mfy-sub { font-size: 10.5px; color: #7e97b8; margin-top: 2px; }
   .mfy-steps { display: flex; flex-direction: column; gap: 3px; }
-  .mfy-step { display: inline-flex; align-items: center; gap: 5px; width: fit-content; padding: 2px 7px; border-radius: 7px; font-size: 10.5px; font-weight: 700; background: #ccfbf1; color: #115e59; }
-  .mfy-step.bad { background: #fee2e2; color: #b91c1c; }
-  .mfy-step.done { background: #dcfce7; color: #15803d; }
-  .mfy-step.move { background: #e0e7ff; color: #3730a3; }
-  .mfy-step.pod { background: #fef3c7; color: #92400e; }
-  .mfy-confirm { display: flex; align-items: flex-start; gap: 8px; margin-top: 11px; padding: 9px 11px; background: #f8fafc; border: 1px solid #e2e8e6; border-radius: 10px; font-size: 11.5px; font-weight: 700; cursor: pointer; }
-  .mfy-confirm input { width: 16px; height: 16px; margin-top: 1px; accent-color: #0f766e; flex: none; }
-  .mfy-opts { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 8px; }
-  .mfy-opts label { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; cursor: pointer; }
-  .mfy-opts input { width: 15px; height: 15px; accent-color: #0f766e; }
-  .mfy-hint { font-size: 11px; color: #64748b; font-weight: 600; }
+  .mfy-step { display: inline-flex; align-items: center; gap: 5px; width: fit-content; padding: 2px 8px; border-radius: 8px; font-size: 10.5px; font-weight: 700; background: #123b3a; color: #5eead4; }
+  .mfy-step.bad { background: #4c0519; color: #fda4af; }
+  .mfy-step.done { background: #052e22; color: #6ee7b7; }
+  .mfy-step.move { background: #1e1b4b; color: #c7d2fe; }
+  .mfy-step.pod { background: #451a03; color: #fcd34d; }
+  .mfy-step.fix { background: #0c2a4a; color: #7dd3fc; }
+  .mfy-confirm { display: flex; align-items: flex-start; gap: 8px; margin-top: 11px; padding: 10px 12px; background: #0a1526; border: 1px solid #2b3f5f; border-radius: 11px; font-size: 11.5px; font-weight: 700; color: #dbe7f7; cursor: pointer; }
+  .mfy-confirm input { width: 16px; height: 16px; margin-top: 1px; accent-color: #14b8a6; flex: none; }
+  .mfy-opts { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 9px; }
+  .mfy-opts label { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; color: #c9d8ee; cursor: pointer; }
+  .mfy-opts input { width: 15px; height: 15px; accent-color: #14b8a6; }
+  .mfy-hint { font-size: 11px; color: #7e97b8; font-weight: 600; }
   .mfy-loglist { display: grid; gap: 7px; }
-  .mfy-logitem { width: 100%; text-align: right; border: 1px solid #e2e8e6; background: #f8fafc; border-radius: 9px; padding: 8px 10px; font-size: 11.5px; font-weight: 700; cursor: pointer; color: #0f172a; }
-  .mfy-logitem:hover { background: #f0fdfa; border-color: #99f6e4; }
-  .mfy-logitem span { display: block; font-size: 10.5px; color: #64748b; font-weight: 600; margin-top: 2px; }
+  .mfy-logitem { width: 100%; text-align: right; border: 1px solid #22354f; background: #0a1526; border-radius: 11px; padding: 9px 11px; font-size: 11.5px; font-weight: 700; cursor: pointer; color: #e5edf7; }
+  .mfy-logitem:hover { background: #0e2038; border-color: #2dd4bf; }
+  .mfy-logitem span { display: block; font-size: 10.5px; color: #7e97b8; font-weight: 600; margin-top: 2px; }
   .mfy-pre {
-    margin: 11px 0 0; max-height: 320px; overflow: auto; white-space: pre-wrap; text-align: right;
-    background: #0f172a; color: #e2e8f0; border-radius: 10px; padding: 11px;
+    margin: 11px 0 0; max-height: 340px; overflow: auto; white-space: pre-wrap; text-align: right;
+    background: #050b14; border: 1px solid #22354f; color: #e2e8f0; border-radius: 11px; padding: 11px;
     font-family: Consolas, monospace; font-size: 11px; line-height: 1.75;
   }
   .mfy-logbar { display: flex; gap: 7px; margin-bottom: 10px; flex-wrap: wrap; }
+  .mfy-resize {
+    position: absolute; right: 3px; bottom: 3px; width: 24px; height: 24px; z-index: 70;
+    display: grid; place-items: end; padding: 2px 4px; color: #5b7aa5; font-size: 12px; line-height: 1;
+    cursor: nwse-resize; touch-action: none; user-select: none;
+  }
+  .mfy-resize:hover { color: #5eead4; }
   .mfy-toast {
     position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 10px);
     pointer-events: none; opacity: 0; transition: .2s ease; z-index: 2147483002;
-    background: #0f172a; color: #fff; padding: 10px 16px; border-radius: 10px;
-    font-size: 12px; font-weight: 700; max-width: 92vw; box-shadow: 0 18px 40px -18px rgba(0,0,0,.55);
+    background: #0b1727; border: 1px solid #2b3f5f; color: #fff; padding: 10px 16px; border-radius: 11px;
+    font-size: 12px; font-weight: 700; max-width: 92vw; box-shadow: 0 18px 40px -18px rgba(0,0,0,.7);
   }
   .mfy-toast.show { opacity: 1; transform: translate(-50%, 0); }
-  .mfy-toast.err { background: #b91c1c; }
+  .mfy-toast.err { background: #7f1d1d; border-color: #b91c1c; }
   @media (max-width: 640px) {
     .mfy-panel { left: 8px; right: 8px; top: 8px; bottom: auto; width: auto; max-height: calc(100vh - 16px); }
     .mfy-pairs { grid-template-columns: 1fr; }
+    .mw-swap { transform: rotate(90deg); justify-self: center; }
   }
   `;
-
   const HTML = `
   <div class="mfy-wrap" id="mfy-wrap">
-    <div class="mfy-panel" id="mfy-panel" role="dialog" aria-label="موظف المنافيست">
-      <div class="mfy-head">
+    <div class="mfy-panel" id="mfy-panel" role="dialog" aria-label="Manifest Worker">
+      <div class="mfy-head" id="mfy-head">
         <div class="t">
           <span class="dot" id="mfy-dot"></span>
+          <span class="mw-logo" id="mfy-icon">📦</span>
           <div>
-            <b id="mfy-title">موظف المنافيست</b>
+            <b id="mfy-title">Manifest Worker</b>
             <small id="mfy-user">جاري الاتصال…</small>
           </div>
         </div>
         <div class="btns">
+          <button id="mfy-max" title="تكبير / استعادة">⤢</button>
           <button id="mfy-min" title="تصغير">—</button>
           <button id="mfy-close" title="إغلاق">✕</button>
         </div>
@@ -744,7 +944,10 @@
         <section class="mfy-pane" data-pane="run">
           <div class="mfy-lbl">
             <span>أرقام الشحنات</span>
-            <span class="mfy-muted" id="mfy-count">0 شحنة</span>
+            <span class="side">
+              <span class="mfy-muted" id="mfy-count">0 شحنة</span>
+              <button class="mfy-btn ghost sm" id="mfy-clearAwbs" type="button">مسح</button>
+            </span>
           </div>
           <textarea class="mfy-ta" id="mfy-awbs" placeholder="998734669&#10;997734085&#10;998740917"></textarea>
 
@@ -752,15 +955,38 @@
             <div class="mfy-field">
               <div class="cap">من</div>
               <div class="mfy-selrow">
-                <div><label class="mfy-mini">الفرع</label><select class="mfy-sel" id="mfy-fromLoc"></select></div>
-                <div><label class="mfy-mini">القسم</label><select class="mfy-sel" id="mfy-fromSec"></select></div>
+                <div><label class="mfy-mini">الفرع</label>
+                  <div class="mw-combo" id="mfy-fromLoc">
+                    <button type="button" class="mw-combo-btn"><span class="mw-combo-val">—</span><span class="mw-combo-caret">▾</span></button>
+                    <div class="mw-combo-drop" hidden><input class="mw-combo-search" placeholder="ابحث بالاسم…"><div class="mw-combo-list"></div></div>
+                  </div>
+                </div>
+                <div><label class="mfy-mini">القسم</label>
+                  <div class="mw-combo" id="mfy-fromSec">
+                    <button type="button" class="mw-combo-btn"><span class="mw-combo-val">—</span><span class="mw-combo-caret">▾</span></button>
+                    <div class="mw-combo-drop" hidden><input class="mw-combo-search" placeholder="ابحث بالاسم…"><div class="mw-combo-list"></div></div>
+                  </div>
+                </div>
               </div>
             </div>
+
+            <button class="mw-swap" id="mfy-swap" type="button" title="تبديل من وإلى">⇄</button>
+
             <div class="mfy-field">
               <div class="cap">إلى</div>
               <div class="mfy-selrow">
-                <div><label class="mfy-mini">الفرع</label><select class="mfy-sel" id="mfy-toLoc"></select></div>
-                <div><label class="mfy-mini">القسم</label><select class="mfy-sel" id="mfy-toSec"></select></div>
+                <div><label class="mfy-mini">الفرع</label>
+                  <div class="mw-combo" id="mfy-toLoc">
+                    <button type="button" class="mw-combo-btn"><span class="mw-combo-val">—</span><span class="mw-combo-caret">▾</span></button>
+                    <div class="mw-combo-drop" hidden><input class="mw-combo-search" placeholder="ابحث بالاسم…"><div class="mw-combo-list"></div></div>
+                  </div>
+                </div>
+                <div><label class="mfy-mini">القسم</label>
+                  <div class="mw-combo" id="mfy-toSec">
+                    <button type="button" class="mw-combo-btn"><span class="mw-combo-val">—</span><span class="mw-combo-caret">▾</span></button>
+                    <div class="mw-combo-drop" hidden><input class="mw-combo-search" placeholder="ابحث بالاسم…"><div class="mw-combo-list"></div></div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -801,7 +1027,7 @@
               </div>
               <div class="mfy-actions">
                 <button class="mfy-btn danger" id="mfy-execute" disabled>تنفيذ الحركات</button>
-                <span class="mfy-hint">مفيش أي تنفيذ غير لما تدوس هنا.</span>
+                <span class="mfy-hint">الموديول بيحل المشاكل تلقائيًا: فرع/قسم غلط، في الطريق، POD — حسب اختيارك فوق.</span>
               </div>
             </div>
 
@@ -813,7 +1039,11 @@
                 <span class="mfy-pill" id="mfy-execDraftState"></span>
                 <button class="mfy-btn primary sm" id="mfy-dispatch" hidden>إرسال المنافيست الآن</button>
               </div>
-              <div class="mfy-tablewrap">
+              <div class="mfy-actions" style="margin-top:0">
+                <button class="mfy-btn ghost sm" id="mfy-copyFailed" type="button">نسخ الشحنات الفاشلة</button>
+                <button class="mfy-btn ghost sm" id="mfy-copyOk" type="button">نسخ الناجحة</button>
+              </div>
+              <div class="mfy-tablewrap" style="margin-top:10px">
                 <table class="mfy-table">
                   <thead>
                     <tr>
@@ -839,6 +1069,8 @@
           <pre class="mfy-pre" id="mfy-logText" hidden></pre>
         </section>
       </div>
+
+      <div class="mfy-resize" id="mfy-resize" title="اسحب لتغيير حجم النافذة">⤡</div>
     </div>
 
     <div class="mfy-toast" id="mfy-toast"></div>
@@ -862,12 +1094,15 @@
   const $ = function (id) { return shadow.getElementById(id); };
   var titleEl = $('mfy-title');
   if (titleEl) titleEl.textContent = MODULE_NAME;
+  var iconEl = $('mfy-icon');
+  if (iconEl) iconEl.textContent = MODULE_ICON;
 
   const state = {
     meta: null,
     plan: null,
     busy: false,
     selectedLog: null,
+    lastRun: null,
   };
 
   let toastTimer = null;
@@ -930,15 +1165,102 @@
     }
   }
 
-  function fillSelect(sel, items, value, labelFn) {
-    sel.innerHTML = '';
-    items.forEach(function (it) {
-      const o = document.createElement('option');
-      o.value = it.id;
-      o.textContent = labelFn ? labelFn(it) : it.name;
-      if (Number(it.id) === Number(value)) o.selected = true;
-      sel.appendChild(o);
+  /* -------- قوايم قابلة للبحث (فرع/قسم) بدل الـselect العادية -------- */
+
+  const COMBO_KEYS = ['mfy-fromLoc', 'mfy-fromSec', 'mfy-toLoc', 'mfy-toSec'];
+  const comboState = {};
+
+  function comboEls(key) {
+    const rootEl = $(key);
+    if (!rootEl) return {};
+    return {
+      root: rootEl,
+      val: rootEl.querySelector('.mw-combo-val'),
+      drop: rootEl.querySelector('.mw-combo-drop'),
+      search: rootEl.querySelector('.mw-combo-search'),
+      list: rootEl.querySelector('.mw-combo-list'),
+    };
+  }
+
+  function renderComboList(key, filter) {
+    const st = comboState[key];
+    const els = comboEls(key);
+    if (!st || !els.list) return;
+    const q = normName(filter || '');
+    const items = st.items.filter(function (it) {
+      return !q || normName(it.name).indexOf(q) >= 0;
     });
+    els.list.innerHTML = items.length
+      ? items.map(function (it) {
+          return '<div class="mw-combo-item' + (it.id === st.value ? ' sel' : '') +
+            '" data-id="' + it.id + '">' + escapeHtml(it.name) + '</div>';
+        }).join('')
+      : '<div class="mw-combo-empty">مفيش نتايج مطابقة</div>';
+  }
+
+  function setComboValue(key, id, fire) {
+    const st = comboState[key];
+    if (!st) return;
+    st.value = id != null ? Number(id) : null;
+    const els = comboEls(key);
+    const found = st.items.find(function (x) { return x.id === st.value; });
+    if (els.val) {
+      els.val.textContent = found ? found.name : '—';
+      els.val.title = found ? found.name : '';
+    }
+    renderComboList(key, els.search ? els.search.value : '');
+    if (fire) invalidate();
+  }
+
+  function getComboValue(key) {
+    const st = comboState[key];
+    return st ? st.value : null;
+  }
+
+  function closeCombo(key) {
+    const els = comboEls(key);
+    if (els.root) els.root.classList.remove('open');
+    if (els.drop) els.drop.hidden = true;
+  }
+  function closeAllCombos(except) {
+    COMBO_KEYS.forEach(function (k) { if (k !== except) closeCombo(k); });
+  }
+  function openCombo(key) {
+    closeAllCombos(key);
+    const els = comboEls(key);
+    if (!els.root) return;
+    els.root.classList.add('open');
+    if (els.drop) els.drop.hidden = false;
+    renderComboList(key, els.search ? els.search.value : '');
+    if (els.search) setTimeout(function () { try { els.search.focus(); } catch (e) {} }, 0);
+  }
+
+  function initCombo(key, items, value) {
+    comboState[key] = { items: items, value: null };
+    const els = comboEls(key);
+    if (!els.root) return;
+    const btn = els.root.querySelector('.mw-combo-btn');
+    btn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (els.drop.hidden) openCombo(key);
+      else closeCombo(key);
+    });
+    if (els.search) {
+      els.search.addEventListener('input', function () { renderComboList(key, els.search.value); });
+      els.search.addEventListener('keydown', function (e) {
+        e.stopPropagation();
+        if (e.key === 'Escape') closeCombo(key);
+      });
+    }
+    if (els.list) {
+      els.list.addEventListener('click', function (e) {
+        const item = e.target.closest('.mw-combo-item');
+        if (!item) return;
+        setComboValue(key, Number(item.getAttribute('data-id')), true);
+        closeCombo(key);
+      });
+    }
+    setComboValue(key, value, false);
   }
 
   let selectsReady = false;
@@ -948,20 +1270,23 @@
     const locs = (init.locations || []).slice().sort(function (a, b) { return a.id - b.id; });
     const secs = (init.sectionNames || []).slice().sort(function (a, b) { return a.id - b.id; });
     const saved = lsGet(LS_LAST, null) || {};
+    const hasLoc = function (id) { return locs.some(function (l) { return l.id === id; }); };
+    const hasSec = function (id) { return secs.some(function (s) { return s.id === id; }); };
 
-    const fromLoc = saved.fromLoc && locs.some(function (l) { return l.id === saved.fromLoc; }) ? saved.fromLoc : init.location;
-    const fromSec = saved.fromSec && secs.some(function (s) { return s.id === saved.fromSec; }) ? saved.fromSec : init.defaultSection;
-    const toLoc = saved.toLoc && locs.some(function (l) { return l.id === saved.toLoc; })
-      ? saved.toLoc
-      : (locs.some(function (l) { return l.id === 17; }) ? 17 : init.location);
-    const toSec = saved.toSec && secs.some(function (s) { return s.id === saved.toSec; })
-      ? saved.toSec
-      : (secs.some(function (s) { return s.id === 1; }) ? 1 : (secs[0] || {}).id);
+    const fromLoc = saved.fromLoc && hasLoc(saved.fromLoc) ? saved.fromLoc : init.location;
+    const fromSec = saved.fromSec && hasSec(saved.fromSec) ? saved.fromSec : init.defaultSection;
+    // «إلى» افتراضيًا فرعك انت مش بنها — ولو اخترت قبل كده بنفتكر اختيارك.
+    const toLoc = saved.toLoc && hasLoc(saved.toLoc) ? saved.toLoc : init.location;
+    let toSec = saved.toSec && hasSec(saved.toSec) ? saved.toSec : null;
+    if (!toSec) {
+      const firstOther = secs.find(function (s) { return s.id !== fromSec; });
+      toSec = (firstOther || secs[0] || {}).id;
+    }
 
-    fillSelect($('mfy-fromLoc'), locs, fromLoc);
-    fillSelect($('mfy-fromSec'), secs, fromSec);
-    fillSelect($('mfy-toLoc'), locs, toLoc);
-    fillSelect($('mfy-toSec'), secs, toSec);
+    initCombo('mfy-fromLoc', locs, fromLoc);
+    initCombo('mfy-fromSec', secs, fromSec);
+    initCombo('mfy-toLoc', locs, toLoc);
+    initCombo('mfy-toSec', secs, toSec);
 
     if (saved.awbs) $('mfy-awbs').value = saved.awbs;
     updateCount();
@@ -974,19 +1299,30 @@
 
   function saveLast() {
     lsSet(LS_LAST, {
-      fromLoc: Number($('mfy-fromLoc').value),
-      fromSec: Number($('mfy-fromSec').value),
-      toLoc: Number($('mfy-toLoc').value),
-      toSec: Number($('mfy-toSec').value),
+      fromLoc: getComboValue('mfy-fromLoc'),
+      fromSec: getComboValue('mfy-fromSec'),
+      toLoc: getComboValue('mfy-toLoc'),
+      toSec: getComboValue('mfy-toSec'),
       awbs: $('mfy-awbs').value,
     });
   }
 
   function readPair(prefix) {
     return {
-      loc: Number($(prefix + 'Loc').value),
-      sec: Number($(prefix + 'Sec').value),
+      loc: getComboValue(prefix + 'Loc'),
+      sec: getComboValue(prefix + 'Sec'),
     };
+  }
+
+  function swapPairs() {
+    const fl = getComboValue('mfy-fromLoc'), fs = getComboValue('mfy-fromSec');
+    const tl = getComboValue('mfy-toLoc'), ts = getComboValue('mfy-toSec');
+    setComboValue('mfy-fromLoc', tl, false);
+    setComboValue('mfy-fromSec', ts, false);
+    setComboValue('mfy-toLoc', fl, false);
+    setComboValue('mfy-toSec', fs, false);
+    closeAllCombos(null);
+    invalidate();
   }
 
   function inputsKey(awbs, from, to) {
@@ -1011,6 +1347,10 @@
     }
     const from = readPair('mfy-from');
     const to = readPair('mfy-to');
+    if (from.loc == null || from.sec == null || to.loc == null || to.sec == null) {
+      toast('لازم تختار الفرع والقسم في «من» و«إلى» الأول', true);
+      return;
+    }
     if (from.loc === to.loc && from.sec === to.sec) {
       toast('«من» و«إلى» نفس الفرع والقسم', true);
       return;
@@ -1059,6 +1399,7 @@
   function stepClass(op) {
     if (op === 'pod') return 'mfy-step pod';
     if (op === 'move') return 'mfy-step move';
+    if (op === 'redirect' || op === 'transfer') return 'mfy-step fix';
     return 'mfy-step';
   }
 
@@ -1071,7 +1412,8 @@
     }
     if (!row.steps.length) return '<span class="mfy-muted">—</span>';
     return '<div class="mfy-steps">' + row.steps.map(function (s) {
-      const icon = s.op === 'pod' ? '🔄' : s.op === 'move' ? '📦' : s.op === 'add' ? '➕' : '↪';
+      const icon = s.op === 'pod' ? '🔄' : s.op === 'move' ? '📦' : s.op === 'add' ? '➕' :
+        s.op === 'redirect' ? '🎯' : s.op === 'transfer' ? '⇄' : s.op === 'receive' ? '📥' : '↪';
       return '<span class="' + stepClass(s.op) + '">' + icon + ' ' + escapeHtml(s.label) + '</span>';
     }).join('') + '</div>';
   }
@@ -1159,6 +1501,7 @@
       state.plan = null;
       setBusy(false, '');
       renderRun(run);
+      state.lastRun = run;
       saveLog(run);
       renderLogs();
       toast(
@@ -1342,9 +1685,7 @@
     updateCount();
     invalidate();
   });
-  ['mfy-fromLoc', 'mfy-fromSec', 'mfy-toLoc', 'mfy-toSec'].forEach(function (id) {
-    $(id).addEventListener('change', invalidate);
-  });
+  // القوايم القابلة للبحث بتنادي invalidate بنفسها عند الاختيار (setComboValue).
 
   $('mfy-preview').addEventListener('click', doPreview);
   $('mfy-execute').addEventListener('click', doExecute);
@@ -1504,7 +1845,7 @@
   }
 
   window.__MAT_MANIFEST_WORKER__ = {
-    version: '1.0.0',
+    version: '1.1.0',
     name: MODULE_NAME,
     permissionField: PERMISSION_FIELD,
     hasPermission: function () { return permState.loaded && permState.allowed; },
@@ -1512,6 +1853,160 @@
     open: openPanel,
     close: closePanel,
   };
+
+  /* -------- نافذة عايمة: سحب + تكبير/تصغير + حفظ المقاس والمكان -------- */
+
+  var mwMaximized = false;
+  var mwPrevGeom = null;
+
+  function mwClamp(g) {
+    var w = window.innerWidth || 1200;
+    var h = window.innerHeight || 800;
+    g.width = Math.max(380, Math.min(Number(g.width) || 840, w - 12));
+    g.height = Math.max(320, Math.min(Number(g.height) || 600, h - 12));
+    g.left = Math.max(0, Math.min(Number(g.left) || 0, Math.max(0, w - 90)));
+    g.top = Math.max(0, Math.min(Number(g.top) || 0, Math.max(0, h - 60)));
+    return g;
+  }
+
+  function mwApplyGeom(g, save) {
+    var p = $('mfy-panel');
+    if (!p) return;
+    g = mwClamp({ left: g.left, top: g.top, width: g.width, height: g.height });
+    p.style.left = g.left + 'px';
+    p.style.top = g.top + 'px';
+    p.style.right = 'auto';
+    p.style.bottom = 'auto';
+    p.style.width = g.width + 'px';
+    p.style.height = g.height + 'px';
+    p.style.maxHeight = 'none';
+    if (save !== false) lsSet(LS_GEOM, g);
+  }
+
+  function mwCurrentGeom() {
+    var p = $('mfy-panel');
+    if (!p) return { left: 18, top: 76, width: 840, height: 600 };
+    var r = p.getBoundingClientRect();
+    return { left: r.left, top: r.top, width: r.width, height: r.height };
+  }
+
+  function mwApplySavedGeometry() {
+    var g = lsGet(LS_GEOM, null);
+    if (g && isFinite(g.width) && isFinite(g.height)) mwApplyGeom(g, false);
+  }
+
+  function mwToggleMaximize() {
+    var p = $('mfy-panel');
+    var btn = $('mfy-max');
+    if (!p) return;
+    if (mwMaximized) {
+      mwMaximized = false;
+      p.classList.remove('mw-max');
+      if (btn) btn.textContent = '⤢';
+      if (mwPrevGeom) mwApplyGeom(mwPrevGeom);
+    } else {
+      mwPrevGeom = mwCurrentGeom();
+      mwMaximized = true;
+      p.classList.add('mw-max');
+      if (btn) btn.textContent = '⤡';
+    }
+  }
+
+  function mwAttachWindowControls() {
+    var head = $('mfy-head');
+    var grip = $('mfy-resize');
+    var p = $('mfy-panel');
+    if (!head || !p) return;
+
+    var drag = null;
+    head.addEventListener('pointerdown', function (e) {
+      if (mwMaximized) return;
+      if (e.target.closest('button')) return;
+      var r = p.getBoundingClientRect();
+      drag = { dx: e.clientX - r.left, dy: e.clientY - r.top, w: r.width, h: r.height };
+      mwApplyGeom({ left: r.left, top: r.top, width: r.width, height: r.height }, false);
+      head.classList.add('grabbing');
+      try { head.setPointerCapture(e.pointerId); } catch (x) {}
+    });
+    head.addEventListener('pointermove', function (e) {
+      if (!drag) return;
+      mwApplyGeom({ left: e.clientX - drag.dx, top: e.clientY - drag.dy, width: drag.w, height: drag.h });
+    });
+    function endDrag() {
+      if (drag) { drag = null; head.classList.remove('grabbing'); }
+    }
+    head.addEventListener('pointerup', endDrag);
+    head.addEventListener('pointercancel', endDrag);
+    head.addEventListener('dblclick', function (e) {
+      if (e.target.closest('button')) return;
+      mwToggleMaximize();
+    });
+
+    if (grip) {
+      var rz = null;
+      grip.addEventListener('pointerdown', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (mwMaximized) return;
+        var r = p.getBoundingClientRect();
+        rz = { x: e.clientX, y: e.clientY, left: r.left, top: r.top, width: r.width, height: r.height };
+        try { grip.setPointerCapture(e.pointerId); } catch (x) {}
+      });
+      grip.addEventListener('pointermove', function (e) {
+        if (!rz) return;
+        mwApplyGeom({
+          left: rz.left, top: rz.top,
+          width: rz.width + (e.clientX - rz.x),
+          height: rz.height + (e.clientY - rz.y),
+        });
+      });
+      function endRz() { rz = null; }
+      grip.addEventListener('pointerup', endRz);
+      grip.addEventListener('pointercancel', endRz);
+    }
+
+    var maxBtn = $('mfy-max');
+    if (maxBtn) maxBtn.addEventListener('click', mwToggleMaximize);
+
+    shadow.addEventListener('pointerdown', function (e) {
+      var t = e.target;
+      if (t && t.closest && !t.closest('.mw-combo')) closeAllCombos(null);
+    });
+
+    var swapBtn = $('mfy-swap');
+    if (swapBtn) swapBtn.addEventListener('click', swapPairs);
+
+    var clearBtn = $('mfy-clearAwbs');
+    if (clearBtn) clearBtn.addEventListener('click', function () {
+      $('mfy-awbs').value = '';
+      updateCount();
+      invalidate();
+      try { $('mfy-awbs').focus(); } catch (e) {}
+    });
+
+    function copyRunAwbs(which) {
+      var run = state.lastRun;
+      if (!run || !run.rows) { toast('لسه مفيش تنفيذ', true); return; }
+      var list = run.rows
+        .filter(function (r) { return which === 'failed' ? !r.ok : r.ok; })
+        .map(function (r) { return r.awb; });
+      if (!list.length) { toast(which === 'failed' ? 'مفيش شحنات فاشلة' : 'مفيش شحنات ناجحة', true); return; }
+      var done = function () { toast('اتنسخت ' + list.length + ' شحنة'); };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(list.join('\n')).then(done, function () { toast('النسخ اترفض من المتصفح', true); });
+      } else {
+        toast(list.join('\n'));
+      }
+    }
+    var cf = $('mfy-copyFailed');
+    if (cf) cf.addEventListener('click', function () { copyRunAwbs('failed'); });
+    var co = $('mfy-copyOk');
+    if (co) co.addEventListener('click', function () { copyRunAwbs('ok'); });
+  }
+
+
+  mwApplySavedGeometry();
+  mwAttachWindowControls();
 
   renderLogs();
   installEntryWatcher();
