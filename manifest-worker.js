@@ -1,8 +1,8 @@
 /* MAT Tool — Manifest Worker module (ملف منفصل عن core.js)
- * بيتحمّل بعد core.js من mat-hidden-launcher.js، ومبيلمسش أي مود قديم:
- * لا بيغيّر window.fetch ولا adelMode ولا AP ولا أي دالة من أدوات MAT Tool.
- * الصلاحية: حقل manifestBuilderUsers في Firebase systemStatus (بيتتحكم فيه من admin/index).
- * الاسم بيتعدل من MODULE_NAME تحت.
+ * يُحمَّل بعد core.js من mat-hidden-launcher.js، ولا يمسّ أي وحدة قديمة:
+ * لا يغيّر window.fetch ولا adelMode ولا AP ولا أي دالة من دوال MAT Tool.
+ * الصلاحية: حقل manifestBuilderUsers في Firebase systemStatus (يُتحكَّم فيه من admin/index).
+ * يُعدَّل الاسم من MODULE_NAME أدناه.
  */
 (function () {
   'use strict';
@@ -18,7 +18,7 @@
   const FIREBASE_STATUS_URL = 'https://matrix-tool-admin-default-rtdb.firebaseio.com/systemStatus.json';
   const ENTRY_ID = 'mat-manifest-worker-entry';
 
-  // الحالات اللي بتتغيّر لـ 28 قبل ما تدخل المنافيست
+  // الحالات التي تُحوَّل إلى 28 قبل إضافتها إلى المانيفست
   const CHANGE_TO_28 = new Set([5, 30, 39, 84, 85, 88]);
   const TARGET_STATUS = 28;
 
@@ -50,7 +50,7 @@
   /* ================================ API ================================ */
 
   function networkError() {
-    return new Error('تعذر الاتصال بالسيرفر — اتأكد إنك على شبكة الشركة.');
+    return new Error('تعذّر الاتصال بالخادم — تأكد من اتصالك بشبكة الشركة.');
   }
 
   async function readJson(res) {
@@ -60,7 +60,7 @@
       json = JSON.parse(text);
     } catch (e) {}
     if (!json) {
-      throw new Error('الجلسة انتهت أو محتاج تسجيل دخول — اعمل Refresh للصفحة.');
+      throw new Error('انتهت الجلسة أو يلزم تسجيل الدخول — حدّث الصفحة.');
     }
     if (!res.ok || json.ok === false) {
       throw new Error(json.message || 'فشل الطلب (' + res.status + ')');
@@ -191,7 +191,7 @@
     return Array.from(new Set(m));
   }
 
-  /* ============================== المنافيست ============================= */
+  /* ============================== المانيفست ============================= */
 
   async function track(awb) {
     return (await mf('track', null, { awb: awb })).track;
@@ -295,7 +295,7 @@
       return String(x && x.billId != null ? x.billId : x);
     });
     if (!added.length) {
-      const msg = (res.errors && res.errors[0] && res.errors[0].message) || 'لم تُضف أي شحنة للتحويل';
+      const msg = (res.errors && res.errors[0] && res.errors[0].message) || 'لم تتم إضافة أي شحنة إلى التحويل';
       try { await mf('cancel', { id: h.id, reason: 'لا توجد شحنات قابلة للنقل' }); } catch (x) {}
       throw new Error(msg);
     }
@@ -305,7 +305,7 @@
       try { await receive(h.id, awb); } catch (e) { failed.push(awb); }
     }
     if (failed.length === added.length) {
-      throw new Error('التحويل اتعمل (' + h.number + ') لكن الاستلام فشل');
+      throw new Error('تم إنشاء التحويل (' + h.number + ') لكن فشل الاستلام');
     }
     return { number: h.number, added: added, failed: failed };
   }
@@ -314,8 +314,8 @@
     return transferBetween(awbs, loc, fromSec, loc, toSec, 'تحويل داخلي تلقائي');
   }
 
-  // «Take in here» من نظام Manifest نفسه: الشحنة وصلت فرعك فعليًا رغم إنها مبعوتة فرع تاني.
-  // سطرها على التحويل الأصلي بيتقفل MISROUTED وبتبقى مخزون فرعك في القسم المختار.
+  // «Take in here» من نظام Manifest نفسه: وصلت الشحنة إلى فرعك فعليًا رغم توجيهها إلى فرع آخر.
+  // يُغلق سطرها على التحويل الأصلي بحالة MISROUTED وتصبح من مخزون فرعك في القسم المحدد.
   async function takeInHere(awb, sectionId) {
     return mf('redirect', {
       awb: String(awb),
@@ -364,7 +364,7 @@
     try {
       t = await track(awb);
     } catch (e) {
-      row.blocked = 'تعذر قراءة الشحنة: ' + e.message;
+      row.blocked = 'تعذّر قراءة الشحنة: ' + e.message;
       return row;
     }
 
@@ -392,7 +392,7 @@
         if (transit.manifest.toSec !== from.sec) {
           row.steps.push({
             op: 'section',
-            label: 'تحويل داخلي: ' + secName(init, transit.manifest.toSec) + ' → ' + secName(init, from.sec),
+            label: 'تحويل داخلي: ' + secName(init, transit.manifest.toSec) + ' ← ' + secName(init, from.sec),
           });
         }
         handledByFix = true;
@@ -404,12 +404,12 @@
         if (ownLoc !== from.loc) {
           row.steps.push({
             op: 'transfer',
-            label: 'تحويل: ' + locName(init, ownLoc) + ' → ' + locName(init, from.loc),
+            label: 'تحويل: ' + locName(init, ownLoc) + ' ← ' + locName(init, from.loc),
           });
         }
         handledByFix = true;
       } else {
-        row.blocked = 'في الطريق إلى ' + transit.manifest.to + ' (' + transit.manifest.number + ') — ومفيش صلاحية Take in here لإدخالها هنا';
+        row.blocked = 'في الطريق إلى ' + transit.manifest.to + ' (' + transit.manifest.number + ') — ولا توجد صلاحية Take in here لإدخالها هنا';
       }
     }
 
@@ -417,15 +417,15 @@
       const actualLocId = locIdByName(init, t.location);
       const currentSecId = secIdByName(init, t.section);
       if (actualLocId == null) {
-        row.blocked = 'فرع غير معروف من السيستم: ' + t.location;
+        row.blocked = 'فرع غير معروف لدى النظام: ' + t.location;
       } else if (currentSecId == null) {
         row.blocked = 'قسم غير معروف: ' + t.section;
       } else if (actualLocId === from.loc && currentSecId === from.sec) {
-        // وصلت بالفعل للفرع والقسم المختارين
+        // وصلت بالفعل إلى الفرع والقسم المحددين
       } else if (actualLocId === from.loc) {
         row.steps.push({
           op: 'section',
-          label: 'تحويل داخلي: ' + t.section + ' → ' + secName(init, from.sec),
+          label: 'تحويل داخلي: ' + t.section + ' ← ' + secName(init, from.sec),
         });
         handledByFix = true;
       } else if (resolveOk && from.loc === ownLoc) {
@@ -441,13 +441,13 @@
         });
         row.steps.push({
           op: 'transfer',
-          label: 'تحويل: ' + locName(init, ownLoc) + ' → ' + locName(init, from.loc) + ' / ' + secName(init, from.sec),
+          label: 'تحويل: ' + locName(init, ownLoc) + ' ← ' + locName(init, from.loc) + ' / ' + secName(init, from.sec),
         });
         handledByFix = true;
       } else {
         row.steps.push({
           op: 'transfer',
-          label: 'نقل من ' + t.location + ' / ' + t.section + ' → ' + locName(init, from.loc) + ' / ' + secName(init, from.sec),
+          label: 'نقل من ' + t.location + ' / ' + t.section + ' ← ' + locName(init, from.loc) + ' / ' + secName(init, from.sec),
         });
         handledByFix = true;
       }
@@ -464,11 +464,11 @@
         };
         if (CHANGE_TO_28.has(Number(p.StatusID))) {
           if (!p.Editable) {
-            row.blocked = row.blocked || 'الحالة ' + p.StatusID + ' ومقفولة في POD — لازم تفتحها يدويًا';
+            row.blocked = row.blocked || 'الحالة ' + p.StatusID + ' مقفلة في POD — يجب فتحها يدويًا';
           } else {
             row.steps.push({
               op: 'pod',
-              label: 'تغيير الحالة ' + p.StatusID + ' → ' + TARGET_STATUS,
+              label: 'تغيير الحالة ' + p.StatusID + ' ← ' + TARGET_STATUS,
             });
           }
         }
@@ -488,7 +488,7 @@
     if (!row.blocked) {
       row.steps.push({
         op: 'add',
-        label: targetDraftId ? 'إضافة للمنافيست' : 'إضافة لمنافيست جديد',
+        label: targetDraftId ? 'إضافة للمانيفست' : 'إضافة لمانيفست جديد',
       });
     }
 
@@ -502,7 +502,7 @@
 
     if (row.onTarget) {
       result.ok = true;
-      result.note = 'موجودة بالفعل على المنافيست';
+      result.note = 'موجودة بالفعل على المانيفست';
       ctx.log(row.awb, result.note);
       return result;
     }
@@ -514,21 +514,21 @@
         secIdByName(init, tt.section) === from.sec;
     }
 
-    // يوصل الشحنة للفرع والقسم المختارين بأي طريقة متاحة، ويرجع لما تتأكد من السيستم.
+    // يوصل الشحنة إلى الفرع والقسم المحددين بأي طريقة متاحة، ويعيد التحقق من النظام.
     async function ensureAtFrom(depth) {
       let tt = await track(row.awb);
       if (atFrom(tt)) return tt;
 
       const aLoc = locIdByName(init, tt.location);
       const aSec = secIdByName(init, tt.section);
-      if (aLoc == null) throw new Error('فرع غير معروف من السيستم: ' + tt.location);
+      if (aLoc == null) throw new Error('فرع غير معروف لدى النظام: ' + tt.location);
       if (aSec == null) throw new Error('قسم غير معروف: ' + tt.section);
 
       if (aLoc === from.loc) {
         try {
           const tr = await internalTransfer([row.awb], from.loc, aSec, from.sec);
           result.actions.push('تحويل داخلي ' + tr.number);
-          ctx.log(row.awb, 'تحويل داخلي: ' + tt.section + ' → ' + secName(init, from.sec) + ' (' + tr.number + ')');
+          ctx.log(row.awb, 'تحويل داخلي: ' + tt.section + ' ← ' + secName(init, from.sec) + ' (' + tr.number + ')');
           return await track(row.awb);
         } catch (e) {
           if (depth >= 2) throw e;
@@ -543,7 +543,7 @@
         }
       }
 
-      // فرع مختلف: جرّب Take in here الأول لو متاح، وإلا تحويل من فرع الشحنة الحالي.
+      // فرع مختلف: جرّب Take in here أولًا إن أمكن، وإلا حوّل من الفرع الحالي للشحنة.
       let takeErr = null;
       if (resolveOk) {
         try {
@@ -555,11 +555,11 @@
           const a2Loc = locIdByName(init, tt.location);
           const a2Sec = secIdByName(init, tt.section);
           if (a2Loc == null || a2Sec == null) {
-            throw new Error('Take in here تم لكن الموقع بعدها مش معروف: ' + tt.location);
+            throw new Error('تم تنفيذ Take in here لكن الموقع بعدها غير معروف: ' + tt.location);
           }
           const tr2 = await transferBetween([row.awb], a2Loc, a2Sec, from.loc, from.sec, 'نقل تلقائي إلى الفرع المختار');
           result.actions.push('تحويل ' + tr2.number);
-          ctx.log(row.awb, 'تحويل: ' + tt.location + ' / ' + tt.section + ' → ' + locName(init, from.loc) + ' / ' + secName(init, from.sec) + ' (' + tr2.number + ')');
+          ctx.log(row.awb, 'تحويل: ' + tt.location + ' / ' + tt.section + ' ← ' + locName(init, from.loc) + ' / ' + secName(init, from.sec) + ' (' + tr2.number + ')');
           return await track(row.awb);
         } catch (e) {
           takeErr = e;
@@ -570,11 +570,11 @@
       try {
         const tr = await transferBetween([row.awb], aLoc, aSec, from.loc, from.sec, 'نقل تلقائي إلى الفرع المختار');
         result.actions.push('تحويل ' + tr.number);
-        ctx.log(row.awb, 'تحويل: ' + tt.location + ' / ' + tt.section + ' → ' + locName(init, from.loc) + ' / ' + secName(init, from.sec) + ' (' + tr.number + ')');
+        ctx.log(row.awb, 'تحويل: ' + tt.location + ' / ' + tt.section + ' ← ' + locName(init, from.loc) + ' / ' + secName(init, from.sec) + ' (' + tr.number + ')');
         return await track(row.awb);
       } catch (e) {
         throw new Error(
-          'تعذر نقل الشحنة من ' + tt.location + ' / ' + tt.section + ' إلى الفرع المختار' +
+          'تعذّر نقل الشحنة من ' + tt.location + ' / ' + tt.section + ' إلى الفرع المختار' +
           (takeErr ? ' (Take in here: ' + takeErr.message + ')' : '') + ' — ' + e.message
         );
       }
@@ -601,24 +601,24 @@
             throw new Error('فشل Take in here بدل ' + transit.manifest.number + ': ' + e.message);
           }
         } else {
-          throw new Error('في الطريق إلى ' + transit.manifest.to + ' (' + transit.manifest.number + ') ومفيش صلاحية Take in here');
+          throw new Error('في الطريق إلى ' + transit.manifest.to + ' (' + transit.manifest.number + ') ولا توجد صلاحية Take in here');
         }
         t = await track(row.awb);
       }
 
       t = await ensureAtFrom(0);
       if (!atFrom(t)) {
-        throw new Error('الشحنة لسه مش في الفرع/القسم المختار (الحالي: ' + t.location + ' / ' + t.section + ')');
+        throw new Error('الشحنة ليست بعدُ في الفرع/القسم المحدد (الحالي: ' + t.location + ' / ' + t.section + ')');
       }
 
       try {
         const pod = await podSearch(row.awb);
         const p = pod.row;
         if (p && CHANGE_TO_28.has(Number(p.StatusID))) {
-          if (!p.Editable) throw new Error('الحالة ' + p.StatusID + ' ومقفولة في POD');
+          if (!p.Editable) throw new Error('الحالة ' + p.StatusID + ' مقفلة في POD');
           await updatePodStatus(p, TARGET_STATUS);
-          result.actions.push('تغيير الحالة ' + p.StatusID + ' → ' + TARGET_STATUS);
-          ctx.log(row.awb, 'تغيير الحالة ' + p.StatusID + ' (' + (p.StatusName || '') + ') → ' + TARGET_STATUS);
+          result.actions.push('تغيير الحالة ' + p.StatusID + ' ← ' + TARGET_STATUS);
+          ctx.log(row.awb, 'تغيير الحالة ' + p.StatusID + ' (' + (p.StatusName || '') + ') ← ' + TARGET_STATUS);
         }
       } catch (e) {
         if (/POD/.test(e.message)) throw e;
@@ -634,11 +634,11 @@
         add = await addToDraft(draft.id, [row.awb], true);
       }
       if (!(add.added || []).length) {
-        const msg = (add.errors && add.errors[0] && add.errors[0].message) || 'السيستم رفض الإضافة';
+        const msg = (add.errors && add.errors[0] && add.errors[0].message) || 'رفض النظام الإضافة';
         throw new Error(msg);
       }
       result.actions.push('إضافة ' + draft.number);
-      ctx.log(row.awb, 'أُضيفت للمنافيست ' + draft.number + (move ? ' (نقل من مسودة أخرى)' : ''));
+      ctx.log(row.awb, 'أُضيفت للمانيفست ' + draft.number + (move ? ' (نقل من مسودة أخرى)' : ''));
       result.ok = true;
     } catch (e) {
       result.error = e.message;
@@ -681,7 +681,7 @@
     const existing = await findTargetDraft(from, to);
     if (existing) {
       draft = { id: existing.id, number: existing.number, created: false };
-      log('—', 'استخدام منافيست موجود ' + existing.number);
+      log('—', 'استخدام المانيفست الموجود ' + existing.number);
     }
 
     const ctx = {
@@ -689,9 +689,9 @@
       getDraft: function () { return draft; },
       ensureDraft: async function () {
         if (draft) return draft;
-        const h = await createDraft(from, to, 'منافيست تلقائي');
+        const h = await createDraft(from, to, 'مانيفست تلقائي');
         draft = { id: h.id, number: h.number, created: true };
-        log('—', 'إنشاء منافيست جديد ' + h.number);
+        log('—', 'إنشاء مانيفست جديد ' + h.number);
         return draft;
       },
     };
@@ -716,10 +716,10 @@
       try {
         const d = await mf('dispatch', { id: draft.id });
         run.dispatched = d.manifest.header.number;
-        log('—', 'تم إرسال المنافيست ' + run.dispatched);
+        log('—', 'تم إرسال المانيفست ' + run.dispatched);
       } catch (e) {
         run.dispatchError = e.message;
-        log('—', 'فشل إرسال المنافيست: ' + e.message, 'error');
+        log('—', 'فشل إرسال المانيفست: ' + e.message, 'error');
       }
     }
 
@@ -822,11 +822,13 @@
   .mw-combo-caret { color: #0e7490; flex: none; transition: transform .15s ease; font-size: 12px; }
   .mw-combo.open .mw-combo-caret { transform: rotate(180deg); }
   .mw-combo-drop {
-    position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 60;
+    position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 60; min-width: 252px;
     background: #ffffff; border: 1px solid #cfdde2; border-radius: 13px; padding: 7px;
     box-shadow: 0 22px 44px -16px rgba(15,23,42,.35);
   }
   .mw-combo-drop[hidden] { display: none; }
+  .mfy-pairs .mfy-field:first-of-type .mw-combo-drop { left: auto; right: 0; }
+  .mfy-pairs .mfy-field:last-of-type .mw-combo-drop { right: auto; left: 0; }
   .mw-combo-search {
     width: 100%; padding: 9px 11px; margin-bottom: 7px; outline: none;
     background: #f8fafc; border: 1.5px solid #c9d8dd; border-radius: 10px; font-size: 13.5px; color: #0f172a;
@@ -834,7 +836,7 @@
   .mw-combo-search:focus { border-color: #14b8a6; }
   .mw-combo-search::placeholder { color: #94a3b8; }
   .mw-combo-list { max-height: 216px; overflow: auto; }
-  .mw-combo-item { padding: 9px 10px; border-radius: 9px; font-size: 13px; font-weight: 600; color: #334155; cursor: pointer; }
+  .mw-combo-item { padding: 9px 10px; border-radius: 9px; font-size: 13.5px; font-weight: 600; color: #334155; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mw-combo-item:hover { background: #e6f4f1; color: #0f172a; }
   .mw-combo-item.sel { background: linear-gradient(135deg, #0f766e, #1d6fb8); color: #fff; font-weight: 800; }
   .mw-combo-empty { padding: 10px; font-size: 12px; color: #64748b; text-align: center; }
@@ -922,7 +924,7 @@
           <span class="dot" id="mfy-dot"></span>
           <div>
             <b id="mfy-title">Manifest Worker</b>
-            <small id="mfy-user">جاري الاتصال…</small>
+            <small id="mfy-user">جارٍ الاتصال…</small>
           </div>
         </div>
         <div class="btns">
@@ -995,7 +997,7 @@
 
           <div class="mfy-result" id="mfy-result" hidden>
             <div class="mfy-draft" id="mfy-draftBox">
-              <span>المنافيست:</span>
+              <span>المانيفست:</span>
               <span class="num" id="mfy-draftNum"></span>
               <span class="mfy-pill" id="mfy-draftState"></span>
             </div>
@@ -1017,24 +1019,24 @@
             <div id="mfy-execBlock">
               <label class="mfy-confirm">
                 <input type="checkbox" id="mfy-chkConfirm" />
-                <span>راجعت الخطة فوق، وموافق على تنفيذ الحركات على السيستم.</span>
+                <span>راجعتُ الخطة أعلاه، وأوافق على تنفيذ العمليات على النظام.</span>
               </label>
               <div class="mfy-opts">
-                <label><input type="checkbox" id="mfy-chkDispatch" /> أرسل المنافيست بعد الإضافة</label>
+                <label><input type="checkbox" id="mfy-chkDispatch" /> إرسال المانيفست بعد الإضافة</label>
               </div>
               <div class="mfy-actions">
-                <button class="mfy-btn danger" id="mfy-execute" disabled>تنفيذ الحركات</button>
-                <span class="mfy-hint">الموديول بيحل المشاكل تلقائيًا: فرع/قسم غلط، في الطريق، POD — حسب اختيارك فوق.</span>
+                <button class="mfy-btn danger" id="mfy-execute" disabled>تنفيذ العمليات</button>
+                <span class="mfy-hint">تحلّ الوحدة المشكلات تلقائيًا: فرع/قسم غير صحيح، في الطريق، POD — وفق تحديدك أعلاه.</span>
               </div>
             </div>
 
             <div id="mfy-after" hidden>
               <div class="mfy-sum" id="mfy-execSum"></div>
               <div class="mfy-draft" id="mfy-execDraftBox" hidden>
-                <span>المنافيست:</span>
+                <span>المانيفست:</span>
                 <span class="num" id="mfy-execDraftNum"></span>
                 <span class="mfy-pill" id="mfy-execDraftState"></span>
-                <button class="mfy-btn primary sm" id="mfy-dispatch" hidden>إرسال المنافيست الآن</button>
+                <button class="mfy-btn primary sm" id="mfy-dispatch" hidden>إرسال المانيفست الآن</button>
               </div>
               <div class="mfy-actions" style="margin-top:0">
                 <button class="mfy-btn ghost sm" id="mfy-copyFailed" type="button">نسخ الشحنات الفاشلة</button>
@@ -1045,7 +1047,7 @@
                   <thead>
                     <tr>
                       <th>الشحنة</th>
-                      <th>اللي اتعمل</th>
+                      <th>ما تم تنفيذه</th>
                       <th>النتيجة</th>
                       <th>الوضع النهائي</th>
                     </tr>
@@ -1062,7 +1064,7 @@
             <button class="mfy-btn ghost sm" id="mfy-logDownload" disabled>تنزيل العملية المختارة</button>
             <button class="mfy-btn ghost sm" id="mfy-logClear">مسح السجل</button>
           </div>
-          <div class="mfy-loglist" id="mfy-logList"><span class="mfy-hint">مفيش عمليات لسه.</span></div>
+          <div class="mfy-loglist" id="mfy-logList"><span class="mfy-hint">لا توجد عمليات بعد.</span></div>
           <pre class="mfy-pre" id="mfy-logText" hidden></pre>
         </section>
       </div>
@@ -1141,7 +1143,7 @@
   /* ------------------------------ التهيئة ------------------------------ */
 
   async function loadMeta() {
-    setBusy(true, 'بجيب بياناتك…');
+    setBusy(true, 'جارٍ جلب بياناتك…');
     try {
       const init = await getInit(true);
       state.meta = init;
@@ -1152,15 +1154,15 @@
       } catch (e) {}
       $('mfy-previewHint').textContent = '';
     } catch (e) {
-      setConn(false, 'محتاج تسجيل دخول');
+      setConn(false, 'يلزم تسجيل الدخول');
       toast(e.message, true);
-      $('mfy-previewHint').textContent = 'اعمل Refresh للصفحة بعد تسجيل الدخول.';
+      $('mfy-previewHint').textContent = 'حدّث الصفحة بعد تسجيل الدخول.';
     } finally {
       setBusy(false);
     }
   }
 
-  /* -------- قوايم قابلة للبحث (فرع/قسم) بدل الـselect العادية -------- */
+  /* -------- قوائم قابلة للبحث (فرع/قسم) بدل القائمة المنسدلة العادية -------- */
 
   const COMBO_KEYS = ['mfy-fromLoc', 'mfy-fromSec', 'mfy-toLoc', 'mfy-toSec'];
   const comboState = {};
@@ -1190,7 +1192,7 @@
           return '<div class="mw-combo-item' + (it.id === st.value ? ' sel' : '') +
             '" data-id="' + it.id + '">' + escapeHtml(it.name) + '</div>';
         }).join('')
-      : '<div class="mw-combo-empty">مفيش نتايج مطابقة</div>';
+      : '<div class="mw-combo-empty">لا توجد نتائج مطابقة</div>';
   }
 
   function setComboValue(key, id, fire) {
@@ -1270,7 +1272,7 @@
 
     const fromLoc = saved.fromLoc && hasLoc(saved.fromLoc) ? saved.fromLoc : init.location;
     const fromSec = saved.fromSec && hasSec(saved.fromSec) ? saved.fromSec : init.defaultSection;
-    // «إلى» افتراضيًا فرعك انت مش بنها — ولو اخترت قبل كده بنفتكر اختيارك.
+    // «إلى» افتراضيًا فرعك أنت لا بنها — وإن اخترت سابقًا نتذكّر اختيارك.
     const toLoc = saved.toLoc && hasLoc(saved.toLoc) ? saved.toLoc : init.location;
     let toSec = saved.toSec && hasSec(saved.toSec) ? saved.toSec : null;
     if (!toSec) {
@@ -1328,7 +1330,7 @@
     if (!state.plan) return;
     state.plan.stale = true;
     $('mfy-execute').disabled = true;
-    $('mfy-previewHint').textContent = 'البيانات اتغيرت — اعمل معاينة تانية قبل التنفيذ.';
+    $('mfy-previewHint').textContent = 'تغيّرت البيانات — يُرجى إجراء معاينة أخرى قبل التنفيذ.';
   }
 
   /* ------------------------------ المعاينة ----------------------------- */
@@ -1337,22 +1339,22 @@
     if (state.busy) return;
     const awbs = parseAwbs($('mfy-awbs').value);
     if (!awbs.length) {
-      toast('اكتب أرقام الشحنات الأول', true);
+      toast('أدخل أرقام الشحنات أولًا', true);
       return;
     }
     const from = readPair('mfy-from');
     const to = readPair('mfy-to');
     if (from.loc == null || from.sec == null || to.loc == null || to.sec == null) {
-      toast('لازم تختار الفرع والقسم في «من» و«إلى» الأول', true);
+      toast('يجب اختيار الفرع والقسم في «من» و«إلى» أولًا', true);
       return;
     }
     if (from.loc === to.loc && from.sec === to.sec) {
-      toast('«من» و«إلى» نفس الفرع والقسم', true);
+      toast('«من» و«إلى» متطابقان: نفس الفرع والقسم', true);
       return;
     }
     saveLast();
 
-    setBusy(true, 'بجيب حالة الشحنات…');
+    setBusy(true, 'جارٍ جلب حالة الشحنات…');
     try {
       if (!state.meta) {
         const init = await getInit(true);
@@ -1382,12 +1384,12 @@
       };
       state.plan = plan;
       renderPlan(plan);
-      setBusy(false, 'المعاينة قراءة فقط — مفيش أي تغيير حصل.');
+      setBusy(false, 'المعاينة للقراءة فقط — لم يتم إجراء أي تغيير.');
     } catch (e) {
       state.plan = null;
       setBusy(false, '');
       toast(e.message, true);
-      if (/الجلسة|دخول/.test(e.message)) setConn(false, 'محتاج تسجيل دخول');
+      if (/الجلسة|دخول/.test(e.message)) setConn(false, 'يلزم تسجيل الدخول');
     }
   }
 
@@ -1403,7 +1405,7 @@
       return '<div class="mfy-steps"><span class="mfy-step bad">' + escapeHtml(row.blocked) + '</span></div>';
     }
     if (row.onTarget) {
-      return '<span class="mfy-step done">✔ على المنافيست</span>';
+      return '<span class="mfy-step done">✔ على المانيفست</span>';
     }
     if (!row.steps.length) return '<span class="mfy-muted">—</span>';
     return '<div class="mfy-steps">' + row.steps.map(function (s) {
@@ -1416,7 +1418,7 @@
     if (p.error) return '<span class="mfy-muted">—</span>';
     const change = CHANGE_TO_28.has(Number(p.statusId));
     return '#' + escapeHtml(p.statusId) + ' ' +
-      (change ? '<span class="mfy-pill warn">→ ' + TARGET_STATUS + '</span>' : '<span class="mfy-pill">ثابتة</span>') +
+      (change ? '<span class="mfy-pill warn">← ' + TARGET_STATUS + '</span>' : '<span class="mfy-pill">ثابتة</span>') +
       '<div class="mfy-sub">' + escapeHtml(p.statusName || '') + '</div>';
   }
 
@@ -1433,16 +1435,16 @@
       $('mfy-draftNum').textContent = plan.draft.number;
       $('mfy-draftState').textContent = 'مسودة موجودة';
     } else {
-      $('mfy-draftNum').textContent = '(هيتعمل وقت التنفيذ)';
-      $('mfy-draftState').textContent = 'منافيست جديد';
+      $('mfy-draftNum').textContent = '(سيتم إنشاؤه عند التنفيذ)';
+      $('mfy-draftState').textContent = 'مانيفست جديد';
     }
 
     const s = plan.summary;
     $('mfy-sum').innerHTML =
       '<span class="mfy-pill">' + s.total + ' شحنة</span>' +
       '<span class="mfy-pill ok">' + s.ready + ' جاهزة</span>' +
-      (s.onTarget ? '<span class="mfy-pill ok">' + s.onTarget + ' على المنافيست</span>' : '') +
-      (s.blocked ? '<span class="mfy-pill bad">' + s.blocked + ' عليها ملاحظات</span>' : '');
+      (s.onTarget ? '<span class="mfy-pill ok">' + s.onTarget + ' على المانيفست</span>' : '') +
+      (s.blocked ? '<span class="mfy-pill bad">' + s.blocked + ' ذات ملاحظات</span>' : '');
 
     $('mfy-planBody').innerHTML = plan.rows.map(function (r) {
       return '<tr>' +
@@ -1456,7 +1458,7 @@
 
     $('mfy-result').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     if (s.ready + s.onTarget === 0) {
-      $('mfy-previewHint').textContent = 'مفيش شحنات قابلة للتنفيذ في الدفعة دي.';
+      $('mfy-previewHint').textContent = 'لا توجد شحنات قابلة للتنفيذ في هذه الدفعة.';
     }
   }
 
@@ -1465,30 +1467,30 @@
   async function doExecute() {
     if (state.busy || !state.plan) return;
     if ($('mfy-chkConfirm').checked !== true) {
-      toast('لازم تعلّم إنك راجعت الأول', true);
+      toast('يجب التأكيد على مراجعة الخطة أولًا', true);
       return;
     }
     const awbs = parseAwbs($('mfy-awbs').value);
     const from = readPair('mfy-from');
     const to = readPair('mfy-to');
     if (inputsKey(awbs, from, to) !== state.plan.key) {
-      toast('البيانات اتغيرت — اعمل معاينة تانية', true);
+      toast('تغيّرت البيانات — يُرجى إجراء معاينة أخرى', true);
       invalidate();
       return;
     }
 
     const dispatch = $('mfy-chkDispatch').checked;
     const ok = window.confirm(
-      'هيتم تنفيذ الحركات على السيستم فعلاً:\n' +
-      '- تغيير حالة POD لو محتاجة\n' +
-      '- تحويل داخلي / استلام لو محتاجة\n' +
-      '- إضافة الشحنات للمنافيست\n' +
-      (dispatch ? '- وإرسال المنافيست\n' : '') +
-      '\nمتأكد؟'
+      'سيتم تنفيذ العمليات على النظام فعليًا:\n' +
+      '- تغيير حالة POD عند الحاجة\n' +
+      '- تحويل داخلي / استلام عند الحاجة\n' +
+      '- إضافة الشحنات للمانيفست\n' +
+      (dispatch ? '- وإرسال المانيفست\n' : '') +
+      '\nهل أنت متأكد؟'
     );
     if (!ok) return;
 
-    setBusy(true, 'بينفّذ الحركات…');
+    setBusy(true, 'جارٍ تنفيذ العمليات…');
     try {
       const run = await executePlan(state.plan, dispatch);
       state.plan = null;
@@ -1499,14 +1501,14 @@
       renderLogs();
       toast(
         run.summary.failed
-          ? 'خلصت: ' + run.summary.ok + ' نجحت و' + run.summary.failed + ' فشلت — شوف السجل'
-          : 'خلصت: ' + run.summary.ok + ' شحنة تمت بنجاح',
+          ? 'اكتمل: ' + run.summary.ok + ' نجحت و' + run.summary.failed + ' فشلت — راجع السجل'
+          : 'اكتمل: ' + run.summary.ok + ' شحنة تمت بنجاح',
         !!run.summary.failed
       );
     } catch (e) {
       setBusy(false, '');
       toast(e.message, true);
-      if (/الجلسة|دخول/.test(e.message)) setConn(false, 'محتاج تسجيل دخول');
+      if (/الجلسة|دخول/.test(e.message)) setConn(false, 'يلزم تسجيل الدخول');
     }
   }
 
@@ -1527,7 +1529,7 @@
     if (run.draft) {
       $('mfy-execDraftBox').hidden = false;
       $('mfy-execDraftNum').textContent = run.draft.number;
-      $('mfy-execDraftState').textContent = run.dispatched ? 'تم الإرسال' : 'مسودة — لسه مبعوتتش';
+      $('mfy-execDraftState').textContent = run.dispatched ? 'تم الإرسال' : 'مسودة — لم تُرسل بعد';
       $('mfy-execDraftState').className = 'mfy-pill ' + (run.dispatched ? 'ok' : '');
       $('mfy-dispatch').hidden = !!run.dispatched;
       $('mfy-dispatch').dataset.id = run.draft.id;
@@ -1553,17 +1555,17 @@
 
     if (run.dispatchError) {
       $('mfy-execSum').insertAdjacentHTML('beforeend',
-        '<span class="mfy-pill bad">فشل إرسال المنافيست: ' + escapeHtml(run.dispatchError) + '</span>');
+        '<span class="mfy-pill bad">فشل إرسال المانيفست: ' + escapeHtml(run.dispatchError) + '</span>');
     }
 
-    $('mfy-previewHint').textContent = 'خلص التنفيذ — التفاصيل في تاب السجل.';
+    $('mfy-previewHint').textContent = 'اكتمل التنفيذ — التفاصيل في تبويب السجل.';
   }
 
   async function dispatchNow() {
     const id = Number($('mfy-dispatch').dataset.id || 0);
     if (!id) return;
-    if (!window.confirm('إرسال المنافيست ' + $('mfy-execDraftNum').textContent + ' للفرع؟')) return;
-    setBusy(true, 'بیرسل المنافيست…');
+    if (!window.confirm('إرسال المانيفست ' + $('mfy-execDraftNum').textContent + ' إلى الفرع؟')) return;
+    setBusy(true, 'جارٍ إرسال المانيفست…');
     try {
       const r = await mf('dispatch', { id: id });
       $('mfy-execDraftState').textContent = 'تم الإرسال';
@@ -1571,7 +1573,7 @@
       $('mfy-dispatch').hidden = true;
       $('mfy-execSum').insertAdjacentHTML('beforeend',
         '<span class="mfy-pill ok">تم إرسال ' + escapeHtml(r.manifest.header.number) + '</span>');
-      toast('تم إرسال المنافيست ' + r.manifest.header.number);
+      toast('تم إرسال المانيفست ' + r.manifest.header.number);
     } catch (e) {
       toast(e.message, true);
     } finally {
@@ -1598,22 +1600,22 @@
     lines.push('المستخدم: ' + run.user);
     lines.push('من: ' + run.fromName);
     lines.push('إلى: ' + run.toName);
-    lines.push('المنافيست: ' + (run.draft ? run.draft.number : 'لم يتم إنشاء'));
+    lines.push('المانيفست: ' + (run.draft ? run.draft.number : 'لم يُنشأ'));
     lines.push('');
     (run.events || []).forEach(function (ev) {
       lines.push(ev.t + '  ' + ev.awb + '  ' + ev.message);
     });
     lines.push('');
     lines.push('النتيجة: ' + run.summary.ok + ' نجحت · ' + run.summary.failed + ' فشلت');
-    if (run.dispatched) lines.push('تم إرسال المنافيست: ' + run.dispatched);
-    if (run.dispatchError) lines.push('فشل إرسال المنافيست: ' + run.dispatchError);
+    if (run.dispatched) lines.push('تم إرسال المانيفست: ' + run.dispatched);
+    if (run.dispatchError) lines.push('فشل إرسال المانيفست: ' + run.dispatchError);
     return lines.join('\n');
   }
 
   function renderLogs() {
     const logs = loadLogs();
     if (!logs.length) {
-      $('mfy-logList').innerHTML = '<span class="mfy-hint">مفيش عمليات لسه.</span>';
+      $('mfy-logList').innerHTML = '<span class="mfy-hint">لا توجد عمليات بعد.</span>';
       $('mfy-logText').hidden = true;
       $('mfy-logDownload').disabled = true;
       return;
@@ -1678,7 +1680,7 @@
     updateCount();
     invalidate();
   });
-  // القوايم القابلة للبحث بتنادي invalidate بنفسها عند الاختيار (setComboValue).
+  // القوائم القابلة للبحث تستدعي invalidate بنفسها عند الاختيار (setComboValue).
 
   $('mfy-preview').addEventListener('click', doPreview);
   $('mfy-execute').addEventListener('click', doExecute);
@@ -1702,9 +1704,9 @@
     toast('تم مسح السجل');
   });
 
-  /* ================== زرار الدخول في قايمة MAT Tool + الصلاحية ==================
-   * فشل الصلاحية = الزرار مخفي (fail-closed)، زي Manage POD Date الموجود أصلاً.
-   * المطابقة بالـ deviceId أو اسم اليوزر، والقايمة بتتحدّث كل 5 ثواني.
+  /* ================== زر الدخول في قائمة MAT Tool + الصلاحية ==================
+   * عند فشل الصلاحية يكون الزر مخفيًا (fail-closed)، كما في Manage POD Date الموجود أصلًا.
+   * تتم المطابقة بـ deviceId أو اسم المستخدم، وتتحدّث القائمة كل 5 ثوانٍ.
    */
 
   var permState = { loaded: false, allowed: false };
@@ -1800,7 +1802,7 @@
 
     function activate() {
       if (!permState.loaded || !permState.allowed) {
-        toast('صلاحية الموديول مش مفعّلة ليوزرك — فعّلها من صفحة الإدارة ثم حدّث الصفحة.', true);
+        toast('صلاحية Manifest Worker غير مفعّلة لحسابك — فعّلها من صفحة الإدارة ثم حدّث الصفحة.', true);
         refreshPermission();
         return;
       }
@@ -1845,7 +1847,7 @@
     close: closePanel,
   };
 
-  /* -------- نافذة عايمة: سحب + تكبير/تصغير + حفظ المقاس والمكان -------- */
+  /* -------- نافذة عائمة: سحب + تكبير/تصغير + حفظ الحجم والموضع -------- */
 
   var mwMaximized = false;
   var mwPrevGeom = null;
@@ -1977,14 +1979,14 @@
 
     function copyRunAwbs(which) {
       var run = state.lastRun;
-      if (!run || !run.rows) { toast('لسه مفيش تنفيذ', true); return; }
+      if (!run || !run.rows) { toast('لم يتم التنفيذ بعد', true); return; }
       var list = run.rows
         .filter(function (r) { return which === 'failed' ? !r.ok : r.ok; })
         .map(function (r) { return r.awb; });
-      if (!list.length) { toast(which === 'failed' ? 'مفيش شحنات فاشلة' : 'مفيش شحنات ناجحة', true); return; }
-      var done = function () { toast('اتنسخت ' + list.length + ' شحنة'); };
+      if (!list.length) { toast(which === 'failed' ? 'لا توجد شحنات فاشلة' : 'لا توجد شحنات ناجحة', true); return; }
+      var done = function () { toast('تم نسخ ' + list.length + ' شحنة'); };
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(list.join('\n')).then(done, function () { toast('النسخ اترفض من المتصفح', true); });
+        navigator.clipboard.writeText(list.join('\n')).then(done, function () { toast('رفض المتصفح النسخ', true); });
       } else {
         toast(list.join('\n'));
       }
