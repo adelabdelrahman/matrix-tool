@@ -20,6 +20,7 @@
 
   // الحالات التي تُحوَّل إلى 28 قبل إضافتها إلى المانيفست
   const CHANGE_TO_28 = new Set([5, 30, 39, 84, 85, 88]);
+  const LEAVE_STATUSES = new Set([6, 26]); // حالات نهائية تُترك كما هي (مسلّمة بحالة جيدة / إعادة إلى العميل)
   const TARGET_STATUS = 28;
 
   const MANIFEST_PATH = '/Pages/Courier/Transfer/ManifestApi.ashx';
@@ -359,6 +360,7 @@
       steps: [],
       blocked: null,
       onTarget: false,
+      skipLocation: false,
     };
 
     let t;
@@ -377,6 +379,26 @@
     if (targetDraftId && open.some(function (m) { return m.manifest.id === targetDraftId; })) {
       row.onTarget = true;
       return row;
+    }
+
+    // POD أولًا: بعض الشحنات المسلّمة تكون بدون فرع/قسم مسند في التتبع،
+    // وحالة POD الثابتة (6/26) تعني أنها جاهزة للإضافة مباشرة دون خطوات نقل.
+    let podInfo = null;
+    try {
+      const pod = await podSearch(awb);
+      const p = pod.row;
+      if (p) {
+        podInfo = {
+          statusId: Number(p.StatusID),
+          statusName: p.StatusName || statusName(p.StatusID),
+          editable: !!p.Editable,
+          leave: LEAVE_STATUSES.has(Number(p.StatusID)),
+          change: CHANGE_TO_28.has(Number(p.StatusID)),
+        };
+        row.pod = podInfo;
+      }
+    } catch (e) {
+      row.pod = { error: e.message };
     }
 
     const resolveOk = canResolve(init);
@@ -417,10 +439,18 @@
     if (!row.blocked && !transit) {
       const actualLocId = locIdByName(init, t.location);
       const currentSecId = secIdByName(init, t.section);
-      if (actualLocId == null) {
-        row.blocked = 'فرع غير معروف لدى النظام: ' + t.location;
-      } else if (currentSecId == null) {
-        row.blocked = 'قسم غير معروف: ' + t.section;
+      if (actualLocId == null || currentSecId == null) {
+        if (podInfo && podInfo.leave) {
+          row.skipLocation = true;
+          row.steps.push({
+            op: 'note',
+            label: 'حالة نهائية ثابتة وبدون فرع مسند — إضافة مباشرة',
+          });
+        } else if (actualLocId == null) {
+          row.blocked = 'فرع غير معروف لدى النظام: ' + t.location;
+        } else {
+          row.blocked = 'قسم غير معروف: ' + t.section;
+        }
       } else if (actualLocId === from.loc && currentSecId === from.sec) {
         // وصلت بالفعل إلى الفرع والقسم المحددين
       } else if (actualLocId === from.loc) {
@@ -454,28 +484,15 @@
       }
     }
 
-    try {
-      const pod = await podSearch(awb);
-      const p = pod.row;
-      if (p) {
-        row.pod = {
-          statusId: Number(p.StatusID),
-          statusName: p.StatusName || statusName(p.StatusID),
-          editable: !!p.Editable,
-        };
-        if (CHANGE_TO_28.has(Number(p.StatusID))) {
-          if (!p.Editable) {
-            row.blocked = row.blocked || 'الحالة ' + p.StatusID + ' مقفلة في POD — يجب فتحها يدويًا';
-          } else {
-            row.steps.push({
-              op: 'pod',
-              label: 'تغيير الحالة ' + p.StatusID + ' ← ' + TARGET_STATUS,
-            });
-          }
-        }
+    if (podInfo && podInfo.change) {
+      if (!podInfo.editable) {
+        row.blocked = row.blocked || 'الحالة ' + podInfo.statusId + ' مقفلة في POD — يجب فتحها يدويًا';
+      } else {
+        row.steps.push({
+          op: 'pod',
+          label: 'تغيير الحالة ' + podInfo.statusId + ' ← ' + TARGET_STATUS,
+        });
       }
-    } catch (e) {
-      row.pod = { error: e.message };
     }
 
     const others = findOtherDrafts(t, targetDraftId);
@@ -499,7 +516,15 @@
   /* =============================== التنفيذ ============================== */
 
   async function executeOne(row, from, to, init, ctx) {
-    const result = { awb: row.awb, ok: false, actions: [], error: null, final: null, note: null };
+    const result = {
+      awb: row.awb, ok: false, actions: [], error: null, final: null, note: null,
+      before: {
+        status: row.status || '',
+        location: row.location || '',
+        section: row.section || '',
+        pod: row.pod && row.pod.statusId != null ? ('#' + row.pod.statusId + ' ' + (row.pod.statusName || '')) : '',
+      },
+    };
 
     if (row.onTarget) {
       result.ok = true;
@@ -602,7 +627,11 @@
 
       let t = await track(row.awb);
 
-      const transit = findTransit(t);
+      if (row.skipLocation) {
+        ctx.log(row.awb, 'إضافة مباشرة دون تحقق من الفرع (حالة ثابتة)');
+      }
+
+      const transit = row.skipLocation ? null : findTransit(t);
       if (transit) {
         if (transit.manifest.toLoc === from.loc) {
           await receive(transit.manifest.id, row.awb);
@@ -628,9 +657,11 @@
         t = await track(row.awb);
       }
 
-      t = await ensureAtFrom(0);
-      if (!atFrom(t)) {
-        throw new Error('الشحنة ليست بعدُ في الفرع/القسم المحدد (الحالي: ' + t.location + ' / ' + t.section + ')');
+      if (!row.skipLocation) {
+        t = await ensureAtFrom(0);
+        if (!atFrom(t)) {
+          throw new Error('الشحنة ليست بعدُ في الفرع/القسم المحدد (الحالي: ' + t.location + ' / ' + t.section + ')');
+        }
       }
 
       try {
@@ -726,7 +757,15 @@
       const row = await planRow(awb, from, to, init, draft ? draft.id : null);
       let res;
       if (row.blocked) {
-        res = { awb: awb, ok: false, actions: [], error: row.blocked, final: null, note: null };
+        res = {
+          awb: awb, ok: false, actions: [], error: row.blocked, final: null, note: null,
+          before: {
+            status: row.status || '',
+            location: row.location || '',
+            section: row.section || '',
+            pod: row.pod && row.pod.statusId != null ? ('#' + row.pod.statusId + ' ' + (row.pod.statusName || '')) : '',
+          },
+        };
         log(awb, 'فشل: ' + row.blocked, 'error');
         try {
           const t = await track(awb);
@@ -773,7 +812,7 @@
   ::-webkit-scrollbar-thumb:hover { background: #8fb8ad; }
   .mfy-wrap {
     position: fixed; inset: 0; z-index: 2147483000; pointer-events: none;
-    direction: rtl; font-family: "Segoe UI", Tahoma, Arial, sans-serif; color: #0f172a; font-size: 14px;
+    direction: rtl; font-family: "Segoe UI", Tahoma, Arial, sans-serif; color: #0f172a; font-size: 15px;
   }
   .mfy-wrap button, .mfy-wrap input, .mfy-wrap select, .mfy-wrap textarea {
     font-family: inherit; color: inherit;
@@ -801,8 +840,8 @@
   .mfy-head .t > div { display: flex; align-items: baseline; gap: 8px; min-width: 0; overflow: hidden; }
   .mfy-head .dot { width: 9px; height: 9px; border-radius: 50%; background: #22c55e; flex: none; box-shadow: 0 0 0 3px rgba(34,197,94,.18); }
   .mfy-head .dot.bad { background: #ef4444; box-shadow: 0 0 0 3px rgba(239,68,68,.16); }
-  .mfy-head b { display: inline; font-size: 16px; font-weight: 800; letter-spacing: .2px; color: #0b3d39; direction: ltr; white-space: nowrap; }
-  .mfy-head small { display: inline; font-size: 11.5px; color: #5b7a86; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mfy-head b { display: inline; font-size: 17px; font-weight: 800; letter-spacing: .2px; color: #0b3d39; direction: ltr; white-space: nowrap; }
+  .mfy-head small { display: inline; font-size: 12.5px; color: #5b7a86; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mfy-head small::before { content: "·  "; opacity: .7; }
   .mfy-head .btns { display: flex; gap: 6px; flex: none; }
   .mfy-head .btns button {
@@ -814,18 +853,18 @@
   .mfy-tabs { display: flex; gap: 4px; margin: 0 0 11px; background: #e8f1ee; border: 1px solid #d7e5e0; border-radius: 13px; padding: 4px; }
   .mfy-tab {
     flex: 1; border: 1px solid transparent; background: transparent; color: #52707c;
-    padding: 8px 12px; border-radius: 10px; font-size: 13px; font-weight: 800; cursor: pointer;
+    padding: 8px 12px; border-radius: 10px; font-size: 13.5px; font-weight: 800; cursor: pointer;
     transition: background .15s ease, color .15s ease, box-shadow .15s ease;
   }
   .mfy-tab.active { background: linear-gradient(135deg, #0f766e, #1d6fb8); color: #fff; box-shadow: 0 4px 12px -4px rgba(15,118,110,.55); }
   .mfy-pane[hidden] { display: none; }
-  .mfy-lbl { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 800; color: #134e4a; margin: 0 0 6px; }
+  .mfy-lbl { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13.5px; font-weight: 800; color: #134e4a; margin: 0 0 6px; }
   .mfy-lbl .side { display: inline-flex; align-items: center; gap: 7px; }
-  .mfy-muted { color: #64748b; font-size: 12px; font-weight: 600; }
+  .mfy-muted { color: #64748b; font-size: 12.5px; font-weight: 600; }
   .mfy-ta {
     width: 100%; min-height: 64px; resize: vertical; padding: 10px 12px;
     border: 1.5px solid #c9d8dd; border-radius: 12px; outline: none;
-    font-family: Consolas, "Courier New", monospace !important; font-size: 13.5px; line-height: 1.6;
+    font-family: Consolas, "Courier New", monospace !important; font-size: 14px; line-height: 1.65;
     background: #ffffff; color: #0f172a; direction: ltr; text-align: left;
   }
   .mfy-ta:focus { border-color: #14b8a6; box-shadow: 0 0 0 3px rgba(20,184,166,.16); }
@@ -833,7 +872,7 @@
   .mfy-pairs { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: stretch; margin-top: 10px; }
   .mfy-field { background: #ffffff; border: 1px solid #dbe7e3; border-radius: 14px; padding: 8px 10px 10px; min-width: 0; box-shadow: 0 2px 8px -4px rgba(15,23,42,.08); transition: border-color .15s ease, box-shadow .15s ease; }
   .mfy-field:hover { border-color: #7fb8ad; box-shadow: 0 4px 14px -6px rgba(13,148,136,.25); }
-  .mfy-field .cap { font-size: 11.5px; font-weight: 800; color: #0f766e; letter-spacing: .3px; margin: 0 0 6px; }
+  .mfy-field .cap { font-size: 12px; font-weight: 800; color: #0f766e; letter-spacing: .3px; margin: 0 0 6px; }
   .mfy-selrow { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
   .mfy-mini { display: block; font-size: 11px; color: #64748b; font-weight: 700; margin: 0 0 4px; }
   .mw-swap {
@@ -847,7 +886,7 @@
   .mw-combo-btn {
     width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px;
     background: #ffffff; border: 1.5px solid #c9d8dd; border-radius: 11px; padding: 9px 11px;
-    font-size: 13px; font-weight: 700; color: #0f172a; cursor: pointer; outline: none; min-height: 40px;
+    font-size: 13.5px; font-weight: 700; color: #0f172a; cursor: pointer; outline: none; min-height: 40px;
     transition: border-color .15s ease, box-shadow .15s ease;
   }
   .mw-combo-btn:hover { border-color: #7fb8ad; }
@@ -872,14 +911,14 @@
   .mw-combo-search:focus { border-color: #14b8a6; }
   .mw-combo-search::placeholder { color: #94a3b8; }
   .mw-combo-list { max-height: 216px; overflow: auto; }
-  .mw-combo-item { padding: 8px 10px; border-radius: 9px; font-size: 13px; font-weight: 600; color: #334155; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background .12s ease, color .12s ease; }
+  .mw-combo-item { padding: 8px 10px; border-radius: 9px; font-size: 13.5px; font-weight: 600; color: #334155; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background .12s ease, color .12s ease; }
   .mw-combo-item:hover { background: #e6f4f1; color: #0f172a; }
   .mw-combo-item.sel { background: linear-gradient(135deg, #0f766e, #1d6fb8); color: #fff; font-weight: 800; }
   .mw-combo-empty { padding: 10px; font-size: 12px; color: #64748b; text-align: center; }
   .mfy-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
   .mfy-btn {
     border: 1px solid transparent; border-radius: 12px; padding: 10px 18px;
-    font-size: 13px; font-weight: 800; cursor: pointer;
+    font-size: 13.5px; font-weight: 800; cursor: pointer;
     transition: filter .13s ease, opacity .13s ease, transform .13s ease, box-shadow .13s ease;
   }
   .mfy-btn:hover:not(:disabled) { filter: brightness(1.07); transform: translateY(-1px); }
@@ -889,48 +928,49 @@
   .mfy-btn.danger { background: linear-gradient(135deg, #dc2626, #991b1b); color: #fff; box-shadow: 0 8px 20px -10px rgba(220,38,38,.6); }
   .mfy-btn.ghost { background: #ffffff; border-color: #b9d2c9; color: #155e57; }
   .mfy-btn.ghost:hover:not(:disabled) { background: #ecfdf5; }
-  .mfy-btn.sm { padding: 7px 12px; font-size: 12px; border-radius: 10px; }
+  .mfy-btn.sm { padding: 7px 12px; font-size: 12.5px; border-radius: 10px; }
   .mfy-result { margin-top: 13px; border-top: 1px dashed #c3d8d2; padding-top: 12px; }
   .mfy-sum { display: flex; gap: 7px; flex-wrap: wrap; margin: 0 0 10px; }
-  .mfy-pill { padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 800; background: #eef2f7; color: #64748b; border: 1px solid #dbe3ea; }
+  .mfy-pill { padding: 5px 11px; border-radius: 999px; font-size: 12.5px; font-weight: 800; background: #eef2f7; color: #64748b; border: 1px solid #dbe3ea; }
   .mfy-pill.ok { background: #dcfce7; border-color: #bbf7d0; color: #15803d; }
   .mfy-pill.bad { background: #fee2e2; border-color: #fecaca; color: #b91c1c; }
   .mfy-pill.warn { background: #fef3c7; border-color: #fde68a; color: #92400e; }
   .mfy-draft {
     display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
     background: #ecfdf5; border: 1px solid #99f6e4; border-radius: 12px;
-    padding: 10px 12px; margin: 0 0 10px; font-size: 13px; font-weight: 700; color: #115e59;
+    padding: 10px 12px; margin: 0 0 10px; font-size: 13.5px; font-weight: 700; color: #115e59;
   }
-  .mfy-draft .num { font-family: Consolas, monospace; direction: ltr; font-size: 14px; color: #134e4a; }
+  .mfy-draft .num { font-family: Consolas, monospace; direction: ltr; font-size: 15px; color: #134e4a; }
   .mfy-tablewrap { border: 1px solid #dbe7e3; border-radius: 13px; overflow: auto; max-height: 282px; background: #ffffff; }
-  .mfy-table { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 660px; line-height: 1.5; }
-  .mfy-table th, .mfy-table td { padding: 8px 9px; border-bottom: 1px solid #e6efec; text-align: right; vertical-align: top; color: #1e293b; }
-  .mfy-table th { position: sticky; top: 0; background: #eef4f2; color: #52707c; font-size: 11.5px; font-weight: 800; z-index: 1; }
+  .mfy-table { width: 100%; border-collapse: collapse; font-size: 13.5px; min-width: 700px; line-height: 1.5; }
+  .mfy-table th, .mfy-table td { padding: 9px 10px; border-bottom: 1px solid #e6efec; text-align: right; vertical-align: top; color: #1e293b; }
+  .mfy-table th { position: sticky; top: 0; background: #eef4f2; color: #52707c; font-size: 12px; font-weight: 800; z-index: 1; }
   .mfy-table tr:last-child td { border-bottom: 0; }
   .mfy-table tbody tr:hover td { background: #f3f8f7; }
   .mfy-table .awb { font-family: Consolas, monospace; font-weight: 700; color: #0369a1; direction: ltr; white-space: nowrap; }
-  .mfy-sub { font-size: 11.5px; color: #64748b; margin-top: 2px; }
+  .mfy-sub { font-size: 12px; color: #64748b; margin-top: 2px; }
   .mfy-steps { display: flex; flex-direction: column; gap: 3px; }
-  .mfy-step { display: inline-flex; align-items: center; gap: 5px; width: fit-content; padding: 3px 9px; border-radius: 9px; font-size: 11.5px; font-weight: 700; background: #ccfbf1; color: #115e59; animation: mwStep .18s ease-out; }
+  .mfy-step { display: inline-flex; align-items: center; gap: 5px; width: fit-content; padding: 3px 10px; border-radius: 9px; font-size: 12.5px; font-weight: 700; background: #ccfbf1; color: #115e59; animation: mwStep .18s ease-out; }
   @keyframes mwStep { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
   .mfy-step.bad { background: #fee2e2; color: #b91c1c; }
   .mfy-step.done { background: #dcfce7; color: #15803d; }
   .mfy-step.move { background: #e0e7ff; color: #3730a3; }
   .mfy-step.pod { background: #fef3c7; color: #92400e; }
   .mfy-step.fix { background: #dbeafe; color: #1d4ed8; }
-  .mfy-confirm { display: flex; align-items: flex-start; gap: 9px; margin-top: 10px; padding: 10px 12px; background: #ffffff; border: 1px solid #dbe7e3; border-radius: 12px; font-size: 12.5px; font-weight: 700; color: #1e293b; cursor: pointer; }
+  .mfy-confirm { display: flex; align-items: flex-start; gap: 9px; margin-top: 10px; padding: 10px 12px; background: #ffffff; border: 1px solid #dbe7e3; border-radius: 12px; font-size: 13px; font-weight: 700; color: #1e293b; cursor: pointer; }
   .mfy-confirm input { width: 18px; height: 18px; margin-top: 1px; accent-color: #0f766e; flex: none; }
   .mfy-opts { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 10px; }
   .mfy-opts label { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; color: #334155; cursor: pointer; }
   .mfy-opts input { width: 17px; height: 17px; accent-color: #0f766e; }
-  .mfy-hint { font-size: 12px; color: #64748b; font-weight: 600; }
+  .mfy-hint { font-size: 12.5px; color: #64748b; font-weight: 600; }
   .mfy-loglist { display: grid; gap: 8px; }
-  .mfy-logitem { width: 100%; text-align: right; border: 1px solid #dbe7e3; background: #ffffff; border-radius: 12px; padding: 9px 11px; font-size: 12.5px; font-weight: 700; cursor: pointer; color: #0f172a; transition: background .13s ease, border-color .13s ease, transform .13s ease; }
+  .mfy-logitem { width: 100%; text-align: right; border: 1px solid #dbe7e3; background: #ffffff; border-radius: 12px; padding: 9px 11px; font-size: 13px; font-weight: 700; cursor: pointer; color: #0f172a; transition: background .13s ease, border-color .13s ease, transform .13s ease; }
   .mfy-logitem:hover { background: #ecfdf5; border-color: #5eead4; transform: translateY(-1px); }
-  .mfy-logitem span { display: block; font-size: 11.5px; color: #64748b; font-weight: 600; margin-top: 2px; }
+  .mfy-logitem span { display: block; font-size: 12px; color: #64748b; font-weight: 600; margin-top: 2px; }
   .mfy-fixitem { cursor: default; }
   .mfy-fixitem:hover { transform: none; }
   .fix-awb { font-family: Consolas, "Courier New", monospace; direction: ltr; color: #0369a1; font-size: 13px; }
+  .mfy-log-xlsx { margin-top: 7px; }
   .mfy-pre {
     margin: 12px 0 0; max-height: 340px; overflow: auto; white-space: pre-wrap; text-align: right;
     background: #f1f5f9; border: 1px solid #dbe3ea; color: #1e293b; border-radius: 12px; padding: 12px;
@@ -954,8 +994,8 @@
     width: min(440px, 100%); background: #ffffff; border: 1px solid #d7e5e0; border-radius: 18px;
     box-shadow: 0 30px 70px -25px rgba(15,23,42,.5); padding: 20px 22px 16px; animation: mwIn .16s ease-out;
   }
-  .mw-confirm-title { font-size: 16px; font-weight: 800; color: #0b3d39; margin: 0 0 8px; }
-  .mw-confirm-msg { font-size: 13.5px; line-height: 1.8; color: #334155; white-space: pre-wrap; margin: 0 0 16px; }
+  .mw-confirm-title { font-size: 17px; font-weight: 800; color: #0b3d39; margin: 0 0 8px; }
+  .mw-confirm-msg { font-size: 14px; line-height: 1.8; color: #334155; white-space: pre-wrap; margin: 0 0 16px; }
   .mw-confirm-btns { display: flex; gap: 9px; }
   .mw-confirm-btns .mfy-btn { flex: 1; }
   .mw-spin { width: 13px; height: 13px; border: 2px solid #c3d8d2; border-top-color: #0f766e; border-radius: 50%; display: inline-block; vertical-align: -2px; animation: mwRot .7s linear infinite; }
@@ -1102,6 +1142,7 @@
               <div class="mfy-actions" style="margin-top:0">
                 <button class="mfy-btn ghost sm" id="mfy-copyFailed" type="button">نسخ الشحنات الفاشلة</button>
                 <button class="mfy-btn ghost sm" id="mfy-copyOk" type="button">نسخ الناجحة</button>
+                <button class="mfy-btn primary sm" id="mfy-xlsxDownload" type="button">تنزيل تقرير Excel</button>
               </div>
               <div class="mfy-tablewrap" style="margin-top:10px">
                 <table class="mfy-table">
@@ -1878,10 +1919,11 @@
     $('mfy-logList').innerHTML = logs.map(function (run, i) {
       const d = new Date(run.at);
       const when = d.toLocaleString('ar-EG', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-      return '<button class="mfy-logitem" data-i="' + i + '">' +
+      return '<div class="mfy-logitem" data-i="' + i + '" role="button" tabindex="0">' +
         escapeHtml(when) + ' — ' + escapeHtml(run.fromName) + ' ← ' + escapeHtml(run.toName) +
         '<span>' + run.summary.ok + ' نجحت · ' + run.summary.failed + ' فشلت' +
-        (run.draft ? ' · ' + escapeHtml(run.draft.number) : '') + '</span></button>';
+        (run.draft ? ' · ' + escapeHtml(run.draft.number) : '') + '</span>' +
+        '<button class="mfy-btn ghost sm mfy-log-xlsx" data-i="' + i + '" type="button">تنزيل Excel</button></div>';
     }).join('');
   }
 
@@ -1894,6 +1936,198 @@
     pre.textContent = logText(run);
     pre.hidden = false;
     $('mfy-logDownload').disabled = false;
+  }
+
+  /* ------------------------- تقرير Excel (XLSX) ------------------------- */
+
+  const CRC_TABLE = (function () {
+    const table = [];
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      table[n] = c >>> 0;
+    }
+    return table;
+  })();
+
+  function crc32(bytes) {
+    let crc = 0xFFFFFFFF;
+    for (let i = 0; i < bytes.length; i++) {
+      crc = CRC_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+    }
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  function zipStore(files) {
+    const enc = new TextEncoder();
+    const now = new Date();
+    const dosTime = ((now.getHours() << 11) | (now.getMinutes() << 5) | Math.floor(now.getSeconds() / 2)) & 0xFFFF;
+    const dosDate = (((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate()) & 0xFFFF;
+    const parts = [];
+    const central = [];
+    let offset = 0;
+    files.forEach(function (f) {
+      const nameBytes = enc.encode(f.name);
+      const data = enc.encode(f.content);
+      const crc = crc32(data);
+      const lh = new DataView(new ArrayBuffer(30));
+      lh.setUint32(0, 0x04034b50, true);
+      lh.setUint16(4, 20, true);
+      lh.setUint16(6, 0, true);
+      lh.setUint16(8, 0, true);
+      lh.setUint16(10, dosTime, true);
+      lh.setUint16(12, dosDate, true);
+      lh.setUint32(14, crc, true);
+      lh.setUint32(18, data.length, true);
+      lh.setUint32(22, data.length, true);
+      lh.setUint16(26, nameBytes.length, true);
+      lh.setUint16(28, 0, true);
+      parts.push(new Uint8Array(lh.buffer), nameBytes, data);
+
+      const ch = new DataView(new ArrayBuffer(46));
+      ch.setUint32(0, 0x02014b50, true);
+      ch.setUint16(4, 20, true);
+      ch.setUint16(6, 20, true);
+      ch.setUint16(8, 0, true);
+      ch.setUint16(10, 0, true);
+      ch.setUint16(12, dosTime, true);
+      ch.setUint16(14, dosDate, true);
+      ch.setUint32(16, crc, true);
+      ch.setUint32(20, data.length, true);
+      ch.setUint32(24, data.length, true);
+      ch.setUint16(28, nameBytes.length, true);
+      ch.setUint16(30, 0, true);
+      ch.setUint16(32, 0, true);
+      ch.setUint16(34, 0, true);
+      ch.setUint16(36, 0, true);
+      ch.setUint32(38, 0, true);
+      ch.setUint32(42, offset, true);
+      central.push(new Uint8Array(ch.buffer), nameBytes);
+
+      offset += 30 + nameBytes.length + data.length;
+    });
+    const cdSize = central.reduce(function (a, b) { return a + b.length; }, 0);
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true);
+    end.setUint16(4, 0, true);
+    end.setUint16(6, 0, true);
+    end.setUint16(8, files.length, true);
+    end.setUint16(10, files.length, true);
+    end.setUint32(12, cdSize, true);
+    end.setUint32(16, offset, true);
+    end.setUint16(20, 0, true);
+    const all = parts.concat(central, [new Uint8Array(end.buffer)]);
+    const total = all.reduce(function (a, b) { return a + b.length; }, 0);
+    const out = new Uint8Array(total);
+    let pos = 0;
+    all.forEach(function (chunk) { out.set(chunk, pos); pos += chunk.length; });
+    return out;
+  }
+
+  function xmlEscape(v) {
+    return String(v == null ? '' : v)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+  }
+
+  function colLetter(n) {
+    let s = '';
+    let x = n;
+    while (x > 0) {
+      const rem = (x - 1) % 26;
+      s = String.fromCharCode(65 + rem) + s;
+      x = Math.floor((x - 1) / 26);
+    }
+    return s;
+  }
+
+  function buildRunXlsx(run) {
+    const widths = [16, 34, 28, 18, 36, 54, 10, 42, 46];
+    const rows = [];
+    rows.push(['تقرير تنفيذ المانيفست']);
+    rows.push(['التاريخ', new Date(run.at).toLocaleString('ar-EG')]);
+    rows.push(['المستخدم', run.user || '']);
+    rows.push(['من', run.fromName || '']);
+    rows.push(['إلى', run.toName || '']);
+    rows.push(['المانيفست', run.draft ? run.draft.number : 'لم يُنشأ']);
+    rows.push(['حالة الإرسال', run.dispatched ? ('تم إرسال ' + run.dispatched) : (run.dispatchError ? ('فشل الإرسال: ' + run.dispatchError) : 'مسودة — لم تُرسل')]);
+    rows.push(['النتيجة', (run.summary ? run.summary.ok : 0) + ' نجحت · ' + (run.summary ? run.summary.failed : 0) + ' فشلت']);
+    rows.push([]);
+    rows.push(['رقم الشحنة', 'الحالة قبل', 'الموقع قبل', 'القسم قبل', 'POD قبل', 'الإجراءات المنفذة', 'النتيجة', 'سبب الفشل', 'الوضع النهائي']);
+    (run.rows || []).forEach(function (r) {
+      const b = r.before || {};
+      rows.push([
+        r.awb || '',
+        b.status || '',
+        b.location || '',
+        b.section || '',
+        b.pod || '',
+        (r.actions && r.actions.length ? r.actions.join(' + ') : (r.note || '')),
+        r.ok ? 'تم' : 'فشل',
+        r.error || '',
+        r.final || '',
+      ]);
+    });
+
+    const colsXml = '<cols>' + widths.map(function (w, i) {
+      return '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>';
+    }).join('') + '</cols>';
+    const sheetRows = rows.map(function (row, ri) {
+      const rNum = ri + 1;
+      const cells = row.map(function (val, ci) {
+        if (val === '' || val == null) return '';
+        const ref = colLetter(ci + 1) + rNum;
+        return '<c r="' + ref + '" t="inlineStr"><is><t xml:space="preserve">' + xmlEscape(val) + '</t></is></c>';
+      }).join('');
+      return '<row r="' + rNum + '">' + cells + '</row>';
+    }).join('');
+    const sheetXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<sheetViews><sheetView workbookViewId="0" rightToLeft="1"/></sheetViews>' +
+      colsXml +
+      '<sheetData>' + sheetRows + '</sheetData></worksheet>';
+    const workbookXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+      '<sheets><sheet name="تقرير" sheetId="1" r:id="rId1"/></sheets></workbook>';
+    const contentTypes = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+      '<Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+      '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+      '</Types>';
+    const rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
+      '</Relationships>';
+    const wbRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+      '</Relationships>';
+    const bytes = zipStore([
+      { name: '[Content_Types].xml', content: contentTypes },
+      { name: '_rels/.rels', content: rels },
+      { name: 'xl/workbook.xml', content: workbookXml },
+      { name: 'xl/_rels/workbook.xml.rels', content: wbRels },
+      { name: 'xl/worksheets/sheet1.xml', content: sheetXml },
+    ]);
+    return new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  }
+
+  function downloadRunXlsx(run) {
+    if (!run) { toast('لا توجد عملية لتنزيل تقريرها', true); return; }
+    const blob = buildRunXlsx(run);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const d = new Date(run.at || Date.now());
+    const p2 = function (n) { return String(n).padStart(2, '0'); };
+    a.href = url;
+    a.download = 'manifest-report-' + d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate()) + '-' + p2(d.getHours()) + p2(d.getMinutes()) + '.xlsx';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 3000);
+    toast('تم تنزيل تقرير Excel');
   }
 
   function downloadSelectedLog() {
@@ -1956,6 +2190,11 @@
   $('mfy-dispatch').addEventListener('click', dispatchNow);
 
   $('mfy-logList').addEventListener('click', function (e) {
+    const xb = e.target.closest('.mfy-log-xlsx');
+    if (xb) {
+      downloadRunXlsx(loadLogs()[Number(xb.dataset.i)]);
+      return;
+    }
     const b = e.target.closest('.mfy-logitem');
     if (!b) return;
     openLogAt(Number(b.dataset.i));
@@ -1971,6 +2210,7 @@
   });
 
   $('mfy-fixDownload').addEventListener('click', downloadMisroutes);
+  $('mfy-xlsxDownload').addEventListener('click', function () { downloadRunXlsx(state.lastRun); });
   $('mfy-fixClear').addEventListener('click', async function () {
     if (!(await mwConfirm('مسح سجل التصحيحات', 'مسح سجل تصحيحات الفروع بالكامل؟', 'مسح', true))) return;
     lsSet(LS_MISROUTES, []);
