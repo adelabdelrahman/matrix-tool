@@ -2,7 +2,7 @@
  * بيتحمّل بعد core.js من mat-hidden-launcher.js، ومبيلمسش أي مود قديم:
  * لا بيغيّر window.fetch ولا adelMode ولا AP ولا أي دالة من أدوات MAT Tool.
  * الصلاحية: حقل manifestBuilderUsers في Firebase systemStatus (بيتتحكم فيه من admin/index).
- * الاسم والأيقونة بيتعدلوا من MODULE_NAME / MODULE_ICON تحت.
+ * الاسم بيتعدل من MODULE_NAME تحت.
  */
 (function () {
   'use strict';
@@ -12,7 +12,6 @@
   /* ======================== إعدادات سهلة التعديل ======================== */
 
   const MODULE_NAME = 'Manifest Worker';
-  const MODULE_ICON = '📦';
   const MODULE_TAG = 'AUTO';
 
   const PERMISSION_FIELD = 'manifestBuilderUsers';
@@ -739,13 +738,13 @@
   const CSS = `
   :host { all: initial; }
   * { box-sizing: border-box; }
-  ::-webkit-scrollbar { width: 9px; height: 9px; }
-  ::-webkit-scrollbar-track { background: #0a1220; border-radius: 8px; }
-  ::-webkit-scrollbar-thumb { background: #2b4165; border-radius: 8px; }
-  ::-webkit-scrollbar-thumb:hover { background: #3b5a8a; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: #eef4f2; border-radius: 8px; }
+  ::-webkit-scrollbar-thumb { background: #b8cdc8; border-radius: 8px; }
+  ::-webkit-scrollbar-thumb:hover { background: #8fb8ad; }
   .mfy-wrap {
     position: fixed; inset: 0; z-index: 2147483000; pointer-events: none;
-    direction: rtl; font-family: "Segoe UI", Tahoma, Arial, sans-serif; color: #e5edf7;
+    direction: rtl; font-family: "Segoe UI", Tahoma, Arial, sans-serif; color: #0f172a; font-size: 14px;
   }
   .mfy-wrap button, .mfy-wrap input, .mfy-wrap select, .mfy-wrap textarea {
     font-family: inherit; color: inherit;
@@ -754,159 +753,157 @@
     position: fixed; right: 18px; top: 76px; bottom: auto; left: auto; pointer-events: auto;
     width: min(840px, calc(100vw - 24px)); height: min(84vh, 880px); max-height: calc(100vh - 94px);
     display: none; flex-direction: column; overflow: hidden;
-    background: linear-gradient(165deg, #101b2e 0%, #0b1424 100%);
-    border: 1px solid #2b3d5c; border-radius: 16px;
-    box-shadow: 0 30px 80px -24px rgba(0,0,0,.7), 0 0 0 1px rgba(45,212,191,.06);
+    background: linear-gradient(170deg, #ffffff 0%, #f3f8f6 100%);
+    border: 1px solid #d7e5e0; border-radius: 16px;
+    box-shadow: 0 30px 70px -25px rgba(15,23,42,.35), 0 0 0 1px rgba(13,148,136,.05);
   }
   .mfy-wrap.open .mfy-panel { display: flex; animation: mwIn .18s ease-out; }
   @keyframes mwIn { from { opacity: 0; transform: translateY(8px) scale(.99); } to { opacity: 1; transform: none; } }
   .mfy-panel.mw-max { left: 10px !important; right: 10px !important; top: 10px !important; width: auto !important; height: calc(100vh - 20px) !important; max-height: none !important; }
   .mfy-head {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    padding: 11px 14px; color: #fff; flex: none; cursor: grab; touch-action: none; user-select: none;
-    background: linear-gradient(115deg, #0f2748 0%, #0d3b4a 55%, #0f766e 100%);
-    border-bottom: 1px solid #2b4a66;
+    padding: 10px 14px; color: #0f172a; flex: none; cursor: grab; touch-action: none; user-select: none;
+    background: linear-gradient(115deg, #e9f6f2 0%, #e2f1fb 100%);
+    border-bottom: 1px solid #cfe4de;
   }
   .mfy-head.grabbing { cursor: grabbing; }
-  .mfy-head .t { display: flex; align-items: center; gap: 10px; min-width: 0; }
-  .mw-logo {
-    width: 37px; height: 37px; flex: none; border-radius: 11px; display: grid; place-items: center;
-    background: linear-gradient(145deg, #14b8a6, #2563eb); font-size: 18px;
-    box-shadow: 0 6px 16px -6px rgba(20,184,166,.7), inset 0 1px 0 rgba(255,255,255,.25);
-  }
-  .mfy-head .dot { width: 8px; height: 8px; border-radius: 50%; background: #34d399; flex: none; box-shadow: 0 0 0 3px rgba(52,211,153,.18); }
-  .mfy-head .dot.bad { background: #f87171; box-shadow: 0 0 0 3px rgba(248,113,113,.18); }
-  .mfy-head b { display: block; font-size: 15px; font-weight: 800; letter-spacing: .2px; direction: ltr; text-align: right; }
-  .mfy-head small { display: block; font-size: 11px; color: #a5c4e8; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 430px; }
+  .mfy-head .t { display: flex; align-items: center; gap: 9px; min-width: 0; }
+  .mfy-head .t > div { display: flex; align-items: baseline; gap: 8px; min-width: 0; overflow: hidden; }
+  .mfy-head .dot { width: 9px; height: 9px; border-radius: 50%; background: #22c55e; flex: none; box-shadow: 0 0 0 3px rgba(34,197,94,.18); }
+  .mfy-head .dot.bad { background: #ef4444; box-shadow: 0 0 0 3px rgba(239,68,68,.16); }
+  .mfy-head b { display: inline; font-size: 17px; font-weight: 800; letter-spacing: .2px; color: #0b3d39; direction: ltr; white-space: nowrap; }
+  .mfy-head small { display: inline; font-size: 12px; color: #5b7a86; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mfy-head small::before { content: "·  "; opacity: .7; }
   .mfy-head .btns { display: flex; gap: 6px; flex: none; }
   .mfy-head .btns button {
-    width: 31px; height: 31px; border-radius: 9px; border: 1px solid rgba(255,255,255,.16);
-    background: rgba(255,255,255,.07); color: #dbeafe; font-size: 14px; cursor: pointer; line-height: 1;
+    width: 34px; height: 34px; border-radius: 10px; border: 1px solid #c3d8d2;
+    background: #ffffff; color: #33565a; font-size: 15px; cursor: pointer; line-height: 1;
   }
-  .mfy-head .btns button:hover { background: rgba(255,255,255,.16); }
-  .mfy-body { overflow: auto; padding: 13px 15px 15px; flex: 1; min-height: 0; }
-  .mfy-tabs { display: flex; gap: 4px; margin: 0 0 13px; background: #0a1322; border: 1px solid #22354f; border-radius: 12px; padding: 4px; }
+  .mfy-head .btns button:hover { background: #e6f4f1; border-color: #7fb8ad; }
+  .mfy-body { overflow: auto; padding: 14px 16px 16px; flex: 1; min-height: 0; }
+  .mfy-tabs { display: flex; gap: 4px; margin: 0 0 14px; background: #e8f1ee; border: 1px solid #d7e5e0; border-radius: 13px; padding: 4px; }
   .mfy-tab {
-    flex: 1; border: 1px solid transparent; background: transparent; color: #8fa6c4;
-    padding: 7px 14px; border-radius: 9px; font-size: 12px; font-weight: 800; cursor: pointer;
+    flex: 1; border: 1px solid transparent; background: transparent; color: #52707c;
+    padding: 9px 14px; border-radius: 10px; font-size: 13.5px; font-weight: 800; cursor: pointer;
   }
-  .mfy-tab.active { background: linear-gradient(135deg, #0f766e, #1d6fb8); color: #fff; box-shadow: 0 4px 12px -4px rgba(15,118,110,.7); }
+  .mfy-tab.active { background: linear-gradient(135deg, #0f766e, #1d6fb8); color: #fff; box-shadow: 0 4px 12px -4px rgba(15,118,110,.55); }
   .mfy-pane[hidden] { display: none; }
-  .mfy-lbl { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 800; color: #cfe3ff; margin: 0 0 6px; }
+  .mfy-lbl { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13.5px; font-weight: 800; color: #134e4a; margin: 0 0 7px; }
   .mfy-lbl .side { display: inline-flex; align-items: center; gap: 7px; }
-  .mfy-muted { color: #7e97b8; font-size: 11.5px; font-weight: 600; }
+  .mfy-muted { color: #64748b; font-size: 12px; font-weight: 600; }
   .mfy-ta {
-    width: 100%; min-height: 72px; resize: vertical; padding: 10px 12px;
-    border: 1.5px solid #2b3f5f; border-radius: 12px; outline: none;
-    font-family: Consolas, "Courier New", monospace !important; font-size: 13px; line-height: 1.7;
-    background: #081020; color: #eaf4ff; direction: ltr; text-align: left;
+    width: 100%; min-height: 84px; resize: vertical; padding: 11px 13px;
+    border: 1.5px solid #c9d8dd; border-radius: 12px; outline: none;
+    font-family: Consolas, "Courier New", monospace !important; font-size: 14px; line-height: 1.7;
+    background: #ffffff; color: #0f172a; direction: ltr; text-align: left;
   }
-  .mfy-ta:focus { border-color: #2dd4bf; box-shadow: 0 0 0 3px rgba(45,212,191,.15); }
-  .mfy-ta::placeholder { color: #4d688f; }
-  .mfy-pairs { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: stretch; margin-top: 12px; }
-  .mfy-field { background: rgba(255,255,255,.03); border: 1px solid #22354f; border-radius: 14px; padding: 9px 10px 11px; min-width: 0; }
-  .mfy-field .cap { font-size: 11px; font-weight: 800; color: #5eead4; letter-spacing: .3px; margin: 0 0 7px; }
-  .mfy-selrow { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
-  .mfy-mini { display: block; font-size: 10.5px; color: #7e97b8; font-weight: 700; margin: 0 0 4px; }
+  .mfy-ta:focus { border-color: #14b8a6; box-shadow: 0 0 0 3px rgba(20,184,166,.16); }
+  .mfy-ta::placeholder { color: #94a3b8; }
+  .mfy-pairs { display: grid; grid-template-columns: 1fr auto 1fr; gap: 9px; align-items: stretch; margin-top: 13px; }
+  .mfy-field { background: #ffffff; border: 1px solid #dbe7e3; border-radius: 14px; padding: 10px 11px 12px; min-width: 0; box-shadow: 0 2px 8px -4px rgba(15,23,42,.08); }
+  .mfy-field .cap { font-size: 12px; font-weight: 800; color: #0f766e; letter-spacing: .3px; margin: 0 0 8px; }
+  .mfy-selrow { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .mfy-mini { display: block; font-size: 11.5px; color: #64748b; font-weight: 700; margin: 0 0 4px; }
   .mw-swap {
-    align-self: center; width: 38px; height: 38px; border-radius: 50%; cursor: pointer; font-size: 16px;
-    border: 1px solid #2dd4bf; color: #5eead4; background: #0a2e2b;
-    box-shadow: 0 6px 16px -8px rgba(45,212,191,.8);
+    align-self: center; width: 42px; height: 42px; border-radius: 50%; cursor: pointer; font-size: 17px;
+    border: 1.5px solid #14b8a6; color: #0f766e; background: #ffffff;
+    box-shadow: 0 6px 16px -8px rgba(13,148,136,.7);
   }
   .mw-swap:hover { background: #0f766e; color: #fff; }
   .mw-combo { position: relative; }
   .mw-combo-btn {
     width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px;
-    background: #0a1526; border: 1.5px solid #2b3f5f; border-radius: 10px; padding: 8px 10px;
-    font-size: 12px; font-weight: 700; color: #e5edf7; cursor: pointer; outline: none; min-height: 36px;
+    background: #ffffff; border: 1.5px solid #c9d8dd; border-radius: 11px; padding: 10px 12px;
+    font-size: 13.5px; font-weight: 700; color: #0f172a; cursor: pointer; outline: none; min-height: 43px;
   }
-  .mw-combo-btn:hover { border-color: #3b5a8a; }
-  .mw-combo.open .mw-combo-btn { border-color: #2dd4bf; box-shadow: 0 0 0 3px rgba(45,212,191,.14); }
+  .mw-combo-btn:hover { border-color: #7fb8ad; }
+  .mw-combo.open .mw-combo-btn { border-color: #14b8a6; box-shadow: 0 0 0 3px rgba(20,184,166,.15); }
   .mw-combo-val { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .mw-combo-caret { color: #7dd3fc; flex: none; transition: transform .15s ease; font-size: 11px; }
+  .mw-combo-caret { color: #0e7490; flex: none; transition: transform .15s ease; font-size: 12px; }
   .mw-combo.open .mw-combo-caret { transform: rotate(180deg); }
   .mw-combo-drop {
     position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 60;
-    background: #0d1a2e; border: 1px solid #2b3f5f; border-radius: 12px; padding: 6px;
-    box-shadow: 0 22px 44px -16px rgba(0,0,0,.75);
+    background: #ffffff; border: 1px solid #cfdde2; border-radius: 13px; padding: 7px;
+    box-shadow: 0 22px 44px -16px rgba(15,23,42,.35);
   }
   .mw-combo-drop[hidden] { display: none; }
   .mw-combo-search {
-    width: 100%; padding: 7px 9px; margin-bottom: 6px; outline: none;
-    background: #081020; border: 1.5px solid #2b3f5f; border-radius: 9px; font-size: 12px; color: #eaf4ff;
+    width: 100%; padding: 9px 11px; margin-bottom: 7px; outline: none;
+    background: #f8fafc; border: 1.5px solid #c9d8dd; border-radius: 10px; font-size: 13.5px; color: #0f172a;
   }
-  .mw-combo-search:focus { border-color: #2dd4bf; }
-  .mw-combo-search::placeholder { color: #4d688f; }
-  .mw-combo-list { max-height: 208px; overflow: auto; }
-  .mw-combo-item { padding: 7px 9px; border-radius: 8px; font-size: 12px; font-weight: 600; color: #c9d8ee; cursor: pointer; }
-  .mw-combo-item:hover { background: #14304d; color: #fff; }
+  .mw-combo-search:focus { border-color: #14b8a6; }
+  .mw-combo-search::placeholder { color: #94a3b8; }
+  .mw-combo-list { max-height: 216px; overflow: auto; }
+  .mw-combo-item { padding: 9px 10px; border-radius: 9px; font-size: 13px; font-weight: 600; color: #334155; cursor: pointer; }
+  .mw-combo-item:hover { background: #e6f4f1; color: #0f172a; }
   .mw-combo-item.sel { background: linear-gradient(135deg, #0f766e, #1d6fb8); color: #fff; font-weight: 800; }
-  .mw-combo-empty { padding: 9px; font-size: 11.5px; color: #7e97b8; text-align: center; }
-  .mfy-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 13px; }
+  .mw-combo-empty { padding: 10px; font-size: 12px; color: #64748b; text-align: center; }
+  .mfy-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
   .mfy-btn {
-    border: 1px solid transparent; border-radius: 11px; padding: 9px 17px;
-    font-size: 12.5px; font-weight: 800; cursor: pointer; transition: filter .15s ease, opacity .15s ease;
+    border: 1px solid transparent; border-radius: 12px; padding: 11px 20px;
+    font-size: 13.5px; font-weight: 800; cursor: pointer; transition: filter .15s ease, opacity .15s ease;
   }
-  .mfy-btn:hover:not(:disabled) { filter: brightness(1.14); }
+  .mfy-btn:hover:not(:disabled) { filter: brightness(1.07); }
   .mfy-btn:disabled { opacity: .4; cursor: not-allowed; }
-  .mfy-btn.primary { background: linear-gradient(135deg, #2563eb, #0d9488); color: #fff; box-shadow: 0 8px 20px -10px rgba(37,99,235,.8); }
-  .mfy-btn.danger { background: linear-gradient(135deg, #dc2626, #991b1b); color: #fff; box-shadow: 0 8px 20px -10px rgba(220,38,38,.8); }
-  .mfy-btn.ghost { background: transparent; border-color: #33507a; color: #cfe3ff; }
-  .mfy-btn.sm { padding: 6px 11px; font-size: 11.5px; border-radius: 9px; }
-  .mfy-result { margin-top: 15px; border-top: 1px dashed #2b3f5f; padding-top: 13px; }
+  .mfy-btn.primary { background: linear-gradient(135deg, #2563eb, #0d9488); color: #fff; box-shadow: 0 8px 20px -10px rgba(37,99,235,.6); }
+  .mfy-btn.danger { background: linear-gradient(135deg, #dc2626, #991b1b); color: #fff; box-shadow: 0 8px 20px -10px rgba(220,38,38,.6); }
+  .mfy-btn.ghost { background: #ffffff; border-color: #b9d2c9; color: #155e57; }
+  .mfy-btn.ghost:hover:not(:disabled) { background: #ecfdf5; }
+  .mfy-btn.sm { padding: 8px 13px; font-size: 12.5px; border-radius: 10px; }
+  .mfy-result { margin-top: 16px; border-top: 1px dashed #c3d8d2; padding-top: 14px; }
   .mfy-sum { display: flex; gap: 7px; flex-wrap: wrap; margin: 0 0 10px; }
-  .mfy-pill { padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 800; background: #1e293b; color: #94a3b8; border: 1px solid #2b3f5f; }
-  .mfy-pill.ok { background: #064e3b; border-color: #065f46; color: #6ee7b7; }
-  .mfy-pill.bad { background: #4c0519; border-color: #881337; color: #fda4af; }
-  .mfy-pill.warn { background: #451a03; border-color: #92400e; color: #fcd34d; }
+  .mfy-pill { padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 800; background: #eef2f7; color: #64748b; border: 1px solid #dbe3ea; }
+  .mfy-pill.ok { background: #dcfce7; border-color: #bbf7d0; color: #15803d; }
+  .mfy-pill.bad { background: #fee2e2; border-color: #fecaca; color: #b91c1c; }
+  .mfy-pill.warn { background: #fef3c7; border-color: #fde68a; color: #92400e; }
   .mfy-draft {
     display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
-    background: rgba(13,84,80,.35); border: 1px solid #115e59; border-radius: 11px;
-    padding: 9px 11px; margin: 0 0 10px; font-size: 12px; font-weight: 700; color: #99f6e4;
+    background: #ecfdf5; border: 1px solid #99f6e4; border-radius: 12px;
+    padding: 10px 12px; margin: 0 0 10px; font-size: 13px; font-weight: 700; color: #115e59;
   }
-  .mfy-draft .num { font-family: Consolas, monospace; direction: ltr; font-size: 13px; color: #ccfbf1; }
-  .mfy-tablewrap { border: 1px solid #22354f; border-radius: 12px; overflow: auto; max-height: 320px; background: #0a1424; }
-  .mfy-table { width: 100%; border-collapse: collapse; font-size: 11.5px; min-width: 660px; }
-  .mfy-table th, .mfy-table td { padding: 8px 9px; border-bottom: 1px solid #16283f; text-align: right; vertical-align: top; color: #dbe7f7; }
-  .mfy-table th { position: sticky; top: 0; background: #0f2038; color: #8fb8dd; font-size: 10.5px; font-weight: 800; z-index: 1; }
+  .mfy-draft .num { font-family: Consolas, monospace; direction: ltr; font-size: 14px; color: #134e4a; }
+  .mfy-tablewrap { border: 1px solid #dbe7e3; border-radius: 13px; overflow: auto; max-height: 330px; background: #ffffff; }
+  .mfy-table { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 660px; }
+  .mfy-table th, .mfy-table td { padding: 10px; border-bottom: 1px solid #e6efec; text-align: right; vertical-align: top; color: #1e293b; }
+  .mfy-table th { position: sticky; top: 0; background: #eef4f2; color: #52707c; font-size: 11.5px; font-weight: 800; z-index: 1; }
   .mfy-table tr:last-child td { border-bottom: 0; }
-  .mfy-table tbody tr:hover td { background: #0e1d33; }
-  .mfy-table .awb { font-family: Consolas, monospace; font-weight: 700; color: #7dd3fc; direction: ltr; white-space: nowrap; }
-  .mfy-sub { font-size: 10.5px; color: #7e97b8; margin-top: 2px; }
-  .mfy-steps { display: flex; flex-direction: column; gap: 3px; }
-  .mfy-step { display: inline-flex; align-items: center; gap: 5px; width: fit-content; padding: 2px 8px; border-radius: 8px; font-size: 10.5px; font-weight: 700; background: #123b3a; color: #5eead4; }
-  .mfy-step.bad { background: #4c0519; color: #fda4af; }
-  .mfy-step.done { background: #052e22; color: #6ee7b7; }
-  .mfy-step.move { background: #1e1b4b; color: #c7d2fe; }
-  .mfy-step.pod { background: #451a03; color: #fcd34d; }
-  .mfy-step.fix { background: #0c2a4a; color: #7dd3fc; }
-  .mfy-confirm { display: flex; align-items: flex-start; gap: 8px; margin-top: 11px; padding: 10px 12px; background: #0a1526; border: 1px solid #2b3f5f; border-radius: 11px; font-size: 11.5px; font-weight: 700; color: #dbe7f7; cursor: pointer; }
-  .mfy-confirm input { width: 16px; height: 16px; margin-top: 1px; accent-color: #14b8a6; flex: none; }
-  .mfy-opts { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 9px; }
-  .mfy-opts label { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; color: #c9d8ee; cursor: pointer; }
-  .mfy-opts input { width: 15px; height: 15px; accent-color: #14b8a6; }
-  .mfy-hint { font-size: 11px; color: #7e97b8; font-weight: 600; }
-  .mfy-loglist { display: grid; gap: 7px; }
-  .mfy-logitem { width: 100%; text-align: right; border: 1px solid #22354f; background: #0a1526; border-radius: 11px; padding: 9px 11px; font-size: 11.5px; font-weight: 700; cursor: pointer; color: #e5edf7; }
-  .mfy-logitem:hover { background: #0e2038; border-color: #2dd4bf; }
-  .mfy-logitem span { display: block; font-size: 10.5px; color: #7e97b8; font-weight: 600; margin-top: 2px; }
+  .mfy-table tbody tr:hover td { background: #f3f8f7; }
+  .mfy-table .awb { font-family: Consolas, monospace; font-weight: 700; color: #0369a1; direction: ltr; white-space: nowrap; }
+  .mfy-sub { font-size: 11.5px; color: #64748b; margin-top: 2px; }
+  .mfy-steps { display: flex; flex-direction: column; gap: 4px; }
+  .mfy-step { display: inline-flex; align-items: center; gap: 5px; width: fit-content; padding: 3px 10px; border-radius: 9px; font-size: 11.5px; font-weight: 700; background: #ccfbf1; color: #115e59; }
+  .mfy-step.bad { background: #fee2e2; color: #b91c1c; }
+  .mfy-step.done { background: #dcfce7; color: #15803d; }
+  .mfy-step.move { background: #e0e7ff; color: #3730a3; }
+  .mfy-step.pod { background: #fef3c7; color: #92400e; }
+  .mfy-step.fix { background: #dbeafe; color: #1d4ed8; }
+  .mfy-confirm { display: flex; align-items: flex-start; gap: 9px; margin-top: 12px; padding: 11px 13px; background: #ffffff; border: 1px solid #dbe7e3; border-radius: 12px; font-size: 12.5px; font-weight: 700; color: #1e293b; cursor: pointer; }
+  .mfy-confirm input { width: 18px; height: 18px; margin-top: 1px; accent-color: #0f766e; flex: none; }
+  .mfy-opts { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 10px; }
+  .mfy-opts label { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; color: #334155; cursor: pointer; }
+  .mfy-opts input { width: 17px; height: 17px; accent-color: #0f766e; }
+  .mfy-hint { font-size: 12px; color: #64748b; font-weight: 600; }
+  .mfy-loglist { display: grid; gap: 8px; }
+  .mfy-logitem { width: 100%; text-align: right; border: 1px solid #dbe7e3; background: #ffffff; border-radius: 12px; padding: 10px 12px; font-size: 12.5px; font-weight: 700; cursor: pointer; color: #0f172a; }
+  .mfy-logitem:hover { background: #ecfdf5; border-color: #5eead4; }
+  .mfy-logitem span { display: block; font-size: 11.5px; color: #64748b; font-weight: 600; margin-top: 2px; }
   .mfy-pre {
-    margin: 11px 0 0; max-height: 340px; overflow: auto; white-space: pre-wrap; text-align: right;
-    background: #050b14; border: 1px solid #22354f; color: #e2e8f0; border-radius: 11px; padding: 11px;
-    font-family: Consolas, monospace; font-size: 11px; line-height: 1.75;
+    margin: 12px 0 0; max-height: 340px; overflow: auto; white-space: pre-wrap; text-align: right;
+    background: #f1f5f9; border: 1px solid #dbe3ea; color: #1e293b; border-radius: 12px; padding: 12px;
+    font-family: Consolas, monospace; font-size: 12px; line-height: 1.75;
   }
   .mfy-logbar { display: flex; gap: 7px; margin-bottom: 10px; flex-wrap: wrap; }
   .mfy-resize {
-    position: absolute; right: 3px; bottom: 3px; width: 24px; height: 24px; z-index: 70;
-    display: grid; place-items: end; padding: 2px 4px; color: #5b7aa5; font-size: 12px; line-height: 1;
+    position: absolute; right: 3px; bottom: 3px; width: 26px; height: 26px; z-index: 70;
+    display: grid; place-items: end; padding: 2px 5px; color: #8fb8ad; font-size: 13px; line-height: 1;
     cursor: nwse-resize; touch-action: none; user-select: none;
   }
-  .mfy-resize:hover { color: #5eead4; }
+  .mfy-resize:hover { color: #0f766e; }
   .mfy-toast {
     position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 10px);
     pointer-events: none; opacity: 0; transition: .2s ease; z-index: 2147483002;
-    background: #0b1727; border: 1px solid #2b3f5f; color: #fff; padding: 10px 16px; border-radius: 11px;
-    font-size: 12px; font-weight: 700; max-width: 92vw; box-shadow: 0 18px 40px -18px rgba(0,0,0,.7);
+    background: #0b1727; border: 1px solid #2b3f5f; color: #fff; padding: 11px 17px; border-radius: 12px;
+    font-size: 13px; font-weight: 700; max-width: 92vw; box-shadow: 0 18px 40px -18px rgba(0,0,0,.5);
   }
   .mfy-toast.show { opacity: 1; transform: translate(-50%, 0); }
   .mfy-toast.err { background: #7f1d1d; border-color: #b91c1c; }
@@ -916,13 +913,13 @@
     .mw-swap { transform: rotate(90deg); justify-self: center; }
   }
   `;
+
   const HTML = `
   <div class="mfy-wrap" id="mfy-wrap">
     <div class="mfy-panel" id="mfy-panel" role="dialog" aria-label="Manifest Worker">
       <div class="mfy-head" id="mfy-head">
         <div class="t">
           <span class="dot" id="mfy-dot"></span>
-          <span class="mw-logo" id="mfy-icon">📦</span>
           <div>
             <b id="mfy-title">Manifest Worker</b>
             <small id="mfy-user">جاري الاتصال…</small>
@@ -1094,8 +1091,6 @@
   const $ = function (id) { return shadow.getElementById(id); };
   var titleEl = $('mfy-title');
   if (titleEl) titleEl.textContent = MODULE_NAME;
-  var iconEl = $('mfy-icon');
-  if (iconEl) iconEl.textContent = MODULE_ICON;
 
   const state = {
     meta: null,
@@ -1405,16 +1400,14 @@
 
   function planCell(row) {
     if (row.blocked) {
-      return '<div class="mfy-steps"><span class="mfy-step bad">⛔ ' + escapeHtml(row.blocked) + '</span></div>';
+      return '<div class="mfy-steps"><span class="mfy-step bad">' + escapeHtml(row.blocked) + '</span></div>';
     }
     if (row.onTarget) {
       return '<span class="mfy-step done">✔ على المنافيست</span>';
     }
     if (!row.steps.length) return '<span class="mfy-muted">—</span>';
     return '<div class="mfy-steps">' + row.steps.map(function (s) {
-      const icon = s.op === 'pod' ? '🔄' : s.op === 'move' ? '📦' : s.op === 'add' ? '➕' :
-        s.op === 'redirect' ? '🎯' : s.op === 'transfer' ? '⇄' : s.op === 'receive' ? '📥' : '↪';
-      return '<span class="' + stepClass(s.op) + '">' + icon + ' ' + escapeHtml(s.label) + '</span>';
+      return '<span class="' + stepClass(s.op) + '">' + escapeHtml(s.label) + '</span>';
     }).join('') + '</div>';
   }
 
@@ -1799,11 +1792,9 @@
     entry.setAttribute('tabindex', '0');
     entry.innerHTML =
       '<span style="display:flex;align-items:center">' +
-        '<span class="mode-icon"></span>' +
         '<span class="mw-entry-name"></span>' +
       '</span>' +
       '<span class="mat-v19-entry-tag"></span>';
-    entry.querySelector('.mode-icon').textContent = MODULE_ICON;
     entry.querySelector('.mw-entry-name').textContent = MODULE_NAME;
     entry.querySelector('.mat-v19-entry-tag').textContent = MODULE_TAG;
 
