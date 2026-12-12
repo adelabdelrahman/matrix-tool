@@ -1747,7 +1747,7 @@
   function setComboValue(key, id, fire) {
     const st = comboState[key];
     if (!st) return;
-    st.value = id != null ? Number(id) : null;
+    st.value = id == null ? null : (id === 'auto' ? 'auto' : Number(id));
     const els = comboEls(key);
     const found = st.items.find(function (x) { return x.id === st.value; });
     if (els.val) {
@@ -1802,7 +1802,18 @@
       els.list.addEventListener('click', function (e) {
         const item = e.target.closest('.mw-combo-item');
         if (!item) return;
-        setComboValue(key, Number(item.getAttribute('data-id')), true);
+        const rawId = item.getAttribute('data-id');
+        setComboValue(key, rawId === 'auto' ? 'auto' : Number(rawId), true);
+        if (key === 'mfy-fromLoc') {
+          const isAuto = getComboValue('mfy-fromLoc') === 'auto';
+          setComboDisabled('mfy-fromSec', isAuto);
+          const capEl = $('mfy-fromCap');
+          if (capEl) capEl.textContent = isAuto ? 'من — تلقائي (يُبحث عن مكان الشحنة)' : 'من';
+          const dispOptEl = $('mfy-dispatchOpt');
+          if (dispOptEl) dispOptEl.style.display = isAuto ? 'none' : '';
+          const fields = root.querySelectorAll('.mfy-field');
+          if (fields && fields[0]) fields[0].classList.toggle('mw-from-auto', isAuto);
+        }
         closeCombo(key);
       });
     }
@@ -1819,7 +1830,7 @@
     const hasLoc = function (id) { return locs.some(function (l) { return l.id === id; }); };
     const hasSec = function (id) { return secs.some(function (s) { return s.id === id; }); };
 
-    const fromLoc = saved.fromLoc && hasLoc(saved.fromLoc) ? saved.fromLoc : init.location;
+    const fromLoc = saved.fromLoc === 'auto' ? 'auto' : (saved.fromLoc && hasLoc(saved.fromLoc) ? saved.fromLoc : init.location);
     const fromSec = saved.fromSec && hasSec(saved.fromSec) ? saved.fromSec : init.defaultSection;
     // «إلى» افتراضيًا فرعك أنت لا بنها — وإن اخترت سابقًا نتذكّر اختيارك.
     const toLoc = saved.toLoc && hasLoc(saved.toLoc) ? saved.toLoc : init.location;
@@ -1829,7 +1840,7 @@
       toSec = (firstOther || secs[0] || {}).id;
     }
 
-    initCombo('mfy-fromLoc', locs, fromLoc);
+    initCombo('mfy-fromLoc', [{ id: 'auto', name: 'تلقائي — بحث عن مكان الشحنة' }].concat(locs), fromLoc);
     initCombo('mfy-fromSec', secs, fromSec);
     initCombo('mfy-toLoc', locs, toLoc);
     initCombo('mfy-toSec', secs, toSec);
@@ -1904,6 +1915,7 @@
     if (state.mode === 'receive') {
       if (fromField) fromField.classList.add('mw-from-auto');
       if (cap) cap.textContent = 'من — تلقائي (يُبحث عن مكان الشحنة)';
+      setComboValue('mfy-fromLoc', 'auto', false);
       setComboDisabled('mfy-fromLoc', true);
       setComboDisabled('mfy-fromSec', true);
       if (dispOpt) dispOpt.style.display = 'none';
@@ -1911,15 +1923,26 @@
     } else {
       if (fromField) fromField.classList.remove('mw-from-auto');
       if (cap) cap.textContent = 'من';
+      if (getComboValue('mfy-fromLoc') === 'auto' && state.meta) {
+        setComboValue('mfy-fromLoc', state.meta.location, false);
+      }
       setComboDisabled('mfy-fromLoc', false);
-      setComboDisabled('mfy-fromSec', false);
+      setComboDisabled('mfy-fromSec', getComboValue('mfy-fromLoc') === 'auto');
       if (dispOpt) dispOpt.style.display = '';
       $('mfy-previewHint').textContent = '';
     }
     if (fire) invalidate();
   }
 
+  function effectiveMode() {
+    return (state.mode === 'receive' || getComboValue('mfy-fromLoc') === 'auto') ? 'receive' : 'manifest';
+  }
+
   function swapPairs() {
+    if (getComboValue('mfy-fromLoc') === 'auto') {
+      toast('وضع «تلقائي» في «من» لا يُبدَّل — حدّد «إلى» فقط', true);
+      return;
+    }
     const fl = getComboValue('mfy-fromLoc'), fs = getComboValue('mfy-fromSec');
     const tl = getComboValue('mfy-toLoc'), ts = getComboValue('mfy-toSec');
     setComboValue('mfy-fromLoc', tl, false);
@@ -1931,8 +1954,9 @@
   }
 
   function inputsKey(awbs, from, to) {
-    return (state.mode || 'manifest') + '|' + awbs.join(',') + '|' +
-      (state.mode === 'receive' ? 'auto' : from.loc + '/' + from.sec) + '|' + to.loc + '/' + to.sec;
+    const eff = effectiveMode();
+    return eff + '|' + awbs.join(',') + '|' +
+      (eff === 'receive' ? 'auto' : from.loc + '/' + from.sec) + '|' + to.loc + '/' + to.sec;
   }
 
   function invalidate() {
@@ -1953,11 +1977,12 @@
     }
     const from = readPair('mfy-from');
     const to = readPair('mfy-to');
-    if (to.loc == null || to.sec == null || (state.mode === 'manifest' && (from.loc == null || from.sec == null))) {
-      toast(state.mode === 'receive' ? 'يجب اختيار فرع وقسم الاستلام في «إلى» أولًا' : 'يجب اختيار الفرع والقسم في «من» و«إلى» أولًا', true);
+    const effMode = effectiveMode();
+    if (to.loc == null || to.sec == null || (effMode === 'manifest' && (from.loc == null || from.sec == null))) {
+      toast(effMode === 'receive' ? 'يجب اختيار فرع وقسم الاستلام في «إلى» أولًا' : 'يجب اختيار الفرع والقسم في «من» و«إلى» أولًا', true);
       return;
     }
-    if (state.mode === 'manifest' && from.loc === to.loc && from.sec === to.sec) {
+    if (effMode === 'manifest' && from.loc === to.loc && from.sec === to.sec) {
       toast('«من» و«إلى» متطابقان: نفس الفرع والقسم', true);
       return;
     }
@@ -1971,25 +1996,25 @@
         fillSelects(init);
         setConn(true, init.user + ' · ' + init.locationName);
       }
-      const draft = state.mode === 'manifest' ? await findTargetDraft(from, to) : null;
+      const draft = effMode === 'manifest' ? await findTargetDraft(from, to) : null;
       const rows = [];
       for (let i = 0; i < awbs.length; i++) {
         const awb = awbs[i];
         $('mfy-previewHint').textContent = 'جارٍ فحص الشحنة ' + awb + ' (' + (i + 1) + '/' + awbs.length + ')…';
-        rows.push(state.mode === 'receive'
+        rows.push(effMode === 'receive'
           ? await planRowReceive(awb, to, state.meta)
           : await planRow(awb, from, to, state.meta, draft ? draft.id : null));
       }
       const plan = {
-        mode: state.mode,
+        mode: effMode,
         awbs: awbs,
-        from: state.mode === 'receive' ? null : from,
+        from: effMode === 'receive' ? null : from,
         to: to,
         draft: draft,
         rows: rows,
         key: inputsKey(awbs, from, to),
         stale: false,
-        summary: state.mode === 'receive' ? {
+        summary: effMode === 'receive' ? {
           total: rows.length,
           ready: rows.filter(function (r) { return !r.blocked && !r.doneAtTarget; }).length,
           onTarget: rows.filter(function (r) { return r.doneAtTarget; }).length,
@@ -2175,8 +2200,9 @@
       return;
     }
 
-    const dispatch = state.mode === 'manifest' && $('mfy-chkDispatch').checked;
-    const ok = state.mode === 'receive'
+    const effMode = effectiveMode();
+    const dispatch = effMode === 'manifest' && $('mfy-chkDispatch').checked;
+    const ok = effMode === 'receive'
       ? await mwConfirm(
           'تأكيد الاستلام',
           'سيتم استلام الشحنات في ' + locName(state.meta, to.loc) + ' / ' + secName(state.meta, to.sec) + ':\n' +
@@ -2201,10 +2227,10 @@
         );
     if (!ok) return;
 
-    setBusy(true, state.mode === 'receive' ? 'جارٍ تنفيذ الاستلام…' : 'جارٍ تنفيذ العمليات…');
+    setBusy(true, effMode === 'receive' ? 'جارٍ تنفيذ الاستلام…' : 'جارٍ تنفيذ العمليات…');
     setupLiveRows(state.plan.awbs);
     try {
-      const run = state.mode === 'receive'
+      const run = effMode === 'receive'
         ? await executeReceivePlan(state.plan, { onEvent: liveEvent, onRow: liveRowDone })
         : await executePlan(state.plan, dispatch, {
             onEvent: liveEvent,
