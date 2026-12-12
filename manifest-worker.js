@@ -997,6 +997,22 @@
     cursor: nwse-resize; touch-action: none; user-select: none;
   }
   .mfy-resize:hover { color: #0f766e; }
+  .mfy-mini-bar {
+    position: fixed; right: 18px; top: 76px; z-index: 2147483001; pointer-events: auto;
+    display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
+    padding: 9px 14px; border-radius: 999px; border: 1px solid #99d5c9;
+    background: linear-gradient(135deg, #ffffff, #e9f6f2); color: #0b3d39;
+    font-size: 13px; font-weight: 800; box-shadow: 0 14px 30px -12px rgba(15,23,42,.45);
+    font-family: "Segoe UI", Tahoma, Arial, sans-serif; touch-action: none; user-select: none;
+    animation: mwIn .16s ease-out;
+  }
+  .mfy-mini-bar[hidden] { display: none; }
+  .mfy-mini-dot { width: 8px; height: 8px; border-radius: 50%; background: #22c55e; flex: none; box-shadow: 0 0 0 3px rgba(34,197,94,.18); }
+  .mfy-mini-dot.bad { background: #ef4444; box-shadow: 0 0 0 3px rgba(239,68,68,.16); }
+  .mw-mini-title { direction: ltr; }
+  .mw-mini-expand { color: #0f766e; font-size: 13px; }
+  .mw-mini-close { color: #94a3b8; font-size: 12px; padding: 2px 4px; border-radius: 6px; }
+  .mw-mini-close:hover { color: #b91c1c; background: #fee2e2; }
   .mw-confirm-overlay {
     position: fixed; inset: 0; z-index: 2147483001; pointer-events: auto;
     background: rgba(15,23,42,.48); backdrop-filter: blur(3px);
@@ -1203,6 +1219,13 @@
       <div class="mfy-resize" id="mfy-resize" title="اسحب لتغيير حجم النافذة">⤡</div>
     </div>
 
+    <button class="mfy-mini-bar" id="mfy-miniBar" type="button" hidden title="استعادة النافذة">
+      <span class="mfy-mini-dot" id="mfy-miniDot"></span>
+      <span class="mw-mini-title">Manifest Worker</span>
+      <span class="mw-mini-expand">⤢</span>
+      <span class="mw-mini-close" id="mfy-miniClose" title="إغلاق">✕</span>
+    </button>
+
     <div class="mw-confirm-overlay" id="mfy-confirmOverlay" hidden>
       <div class="mw-confirm-box" role="alertdialog" aria-modal="true" aria-labelledby="mfy-confirmTitle">
         <div class="mw-confirm-title" id="mfy-confirmTitle">تأكيد</div>
@@ -1283,6 +1306,8 @@
   function setConn(ok, text) {
     const dot = $('mfy-dot');
     dot.className = 'dot' + (ok ? '' : ' bad');
+    const md = $('mfy-miniDot');
+    if (md) md.className = 'mfy-mini-dot' + (ok ? '' : ' bad');
     $('mfy-user').textContent = text;
     $('mfy-user').title = text;
   }
@@ -1302,11 +1327,26 @@
   }
 
   function openPanel() {
+    const bar = $('mfy-miniBar');
+    if (bar) bar.hidden = true;
     root.querySelector('.mfy-wrap').classList.add('open');
     if (!state.meta) loadMeta();
   }
   function closePanel() {
     root.querySelector('.mfy-wrap').classList.remove('open');
+    const bar = $('mfy-miniBar');
+    if (bar) bar.hidden = true;
+  }
+  function minimizePanel() {
+    const panel = $('mfy-panel');
+    const bar = $('mfy-miniBar');
+    if (!panel || !bar) { closePanel(); return; }
+    const r = panel.getBoundingClientRect();
+    bar.style.right = 'auto';
+    bar.style.left = Math.max(4, r.left) + 'px';
+    bar.style.top = Math.max(4, r.top) + 'px';
+    root.querySelector('.mfy-wrap').classList.remove('open');
+    bar.hidden = false;
   }
 
   /* ------------------------------ التهيئة ------------------------------ */
@@ -2268,7 +2308,36 @@
   /* ------------------------------- الأحداث ------------------------------ */
 
   $('mfy-close').addEventListener('click', closePanel);
-  $('mfy-min').addEventListener('click', closePanel);
+  $('mfy-min').addEventListener('click', minimizePanel);
+
+  (function () {
+    const bar = $('mfy-miniBar');
+    if (!bar) return;
+    let drag = null;
+    bar.addEventListener('pointerdown', function (e) {
+      if (e.target.closest('#mfy-miniClose')) return;
+      const r = bar.getBoundingClientRect();
+      drag = { dx: e.clientX - r.left, dy: e.clientY - r.top, sx: e.clientX, sy: e.clientY };
+      try { bar.setPointerCapture(e.pointerId); } catch (x) {}
+    });
+    bar.addEventListener('pointermove', function (e) {
+      if (!drag) return;
+      bar.style.right = 'auto';
+      bar.style.left = Math.max(0, Math.min(e.clientX - drag.dx, window.innerWidth - bar.offsetWidth)) + 'px';
+      bar.style.top = Math.max(0, Math.min(e.clientY - drag.dy, window.innerHeight - bar.offsetHeight)) + 'px';
+    });
+    bar.addEventListener('pointerup', function (e) {
+      if (!drag) return;
+      const moved = Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 5;
+      drag = null;
+      if (!moved && !e.target.closest('#mfy-miniClose')) openPanel();
+    });
+    const mc = $('mfy-miniClose');
+    if (mc) mc.addEventListener('click', function (e) {
+      e.stopPropagation();
+      closePanel();
+    });
+  })();
 
   root.querySelectorAll('.mfy-tab').forEach(function (tab) {
     tab.addEventListener('click', function () {
