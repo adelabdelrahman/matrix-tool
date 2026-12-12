@@ -515,6 +515,131 @@
 
   /* =============================== التنفيذ ============================== */
 
+  // يوصل الشحنة إلى الفرع والقسم المستهدفين بأي طريقة متاحة، ويعيد التحقق من النظام.
+  // يُستخدم في الوضعين: تجميع المانيفست (الهدف = من) والاستلام من أي فرع (الهدف = إلى).
+  async function ensureLanded(row, target, init, ctx, result, depth) {
+    const resolveOk = canResolve(init);
+    function atTarget(tt) {
+      return locIdByName(init, tt.location) === target.loc &&
+        secIdByName(init, tt.section) === target.sec;
+    }
+    let tt = await track(row.awb);
+    if (atTarget(tt)) return tt;
+
+    const origLoc0 = tt.location;
+    const origSec0 = tt.section;
+    const aLoc = locIdByName(init, tt.location);
+    const aSec = secIdByName(init, tt.section);
+
+    if (aLoc == null && aSec == null) {
+      if (!resolveOk) {
+        throw new Error('الشحنة بدون فرع مسند ولا توجد صلاحية Take in here لإدخالها هنا');
+      }
+      try {
+        await takeInHere(row.awb, target.sec);
+        result.actions.push('Take in here');
+        ctx.log(row.awb, 'أُدخلت هنا (Take in here) — كانت بدون فرع مسند ← ' + secName(init, target.sec));
+        tt = await track(row.awb);
+        if (atTarget(tt)) {
+          recordMisroute({
+            awb: row.awb, foundLoc: origLoc0, foundSec: origSec0, manifest: '',
+            action: 'Take in here', toLoc: locName(init, target.loc), toSec: secName(init, target.sec),
+          });
+          return tt;
+        }
+        const a2Loc = locIdByName(init, tt.location);
+        const a2Sec = secIdByName(init, tt.section);
+        if (a2Loc == null || a2Sec == null) {
+          throw new Error('تم تنفيذ Take in here لكن الموقع بعدها غير معروف: ' + tt.location);
+        }
+        const trx = await transferBetween([row.awb], a2Loc, a2Sec, target.loc, target.sec, 'نقل تلقائي إلى الفرع المحدد');
+        result.actions.push('تحويل ' + trx.number);
+        ctx.log(row.awb, 'تحويل: ' + tt.location + ' / ' + tt.section + ' ← ' + locName(init, target.loc) + ' / ' + secName(init, target.sec) + ' (' + trx.number + ')');
+        recordMisroute({
+          awb: row.awb, foundLoc: origLoc0, foundSec: origSec0, manifest: '',
+          action: 'تحويل بين الفروع (' + trx.number + ')', toLoc: locName(init, target.loc), toSec: secName(init, target.sec),
+        });
+        return await track(row.awb);
+      } catch (e) {
+        ctx.log(row.awb, 'تنبيه Take in here: ' + e.message, 'warn');
+        throw new Error('تعذّر إدخال الشحنة بدون فرع مسند: ' + e.message);
+      }
+    }
+
+    if (aLoc == null) throw new Error('فرع غير معروف لدى النظام: ' + tt.location);
+    if (aSec == null) throw new Error('قسم غير معروف: ' + tt.section);
+
+    if (aLoc === target.loc) {
+      try {
+        const tr = await internalTransfer([row.awb], target.loc, aSec, target.sec);
+        result.actions.push('تحويل داخلي ' + tr.number);
+        ctx.log(row.awb, 'تحويل داخلي: ' + tt.section + ' ← ' + secName(init, target.sec) + ' (' + tr.number + ')');
+        return await track(row.awb);
+      } catch (e) {
+        if (depth >= 2) throw e;
+        const draftNow = ctx.getDraft ? ctx.getDraft() : null;
+        const others = findOtherDrafts(tt, draftNow ? draftNow.id : null);
+        if (!others.length) throw e;
+        const line = others[0].line || {};
+        const billId = line.billId != null ? line.billId : (line.Bill_ID != null ? line.Bill_ID : row.awb);
+        await mf('remove', { id: others[0].manifest.id, billId: billId });
+        ctx.log(row.awb, 'فصل من مسودة ' + others[0].manifest.number, 'warn');
+        return ensureLanded(row, target, init, ctx, result, depth + 1);
+      }
+    }
+
+    const origLoc = tt.location;
+    const origSec = tt.section;
+    let takeErr = null;
+    if (resolveOk) {
+      try {
+        await takeInHere(row.awb, target.sec);
+        result.actions.push('Take in here');
+        ctx.log(row.awb, 'أُدخلت هنا (Take in here) من ' + tt.location + ' / ' + tt.section + ' ← ' + secName(init, target.sec));
+        tt = await track(row.awb);
+        if (atTarget(tt)) {
+          recordMisroute({
+            awb: row.awb, foundLoc: origLoc, foundSec: origSec, manifest: '',
+            action: 'Take in here', toLoc: locName(init, target.loc), toSec: secName(init, target.sec),
+          });
+          return tt;
+        }
+        const a2Loc = locIdByName(init, tt.location);
+        const a2Sec = secIdByName(init, tt.section);
+        if (a2Loc == null || a2Sec == null) {
+          throw new Error('تم تنفيذ Take in here لكن الموقع بعدها غير معروف: ' + tt.location);
+        }
+        const tr2 = await transferBetween([row.awb], a2Loc, a2Sec, target.loc, target.sec, 'نقل تلقائي إلى الفرع المحدد');
+        result.actions.push('تحويل ' + tr2.number);
+        ctx.log(row.awb, 'تحويل: ' + tt.location + ' / ' + tt.section + ' ← ' + locName(init, target.loc) + ' / ' + secName(init, target.sec) + ' (' + tr2.number + ')');
+        recordMisroute({
+          awb: row.awb, foundLoc: origLoc, foundSec: origSec, manifest: '',
+          action: 'تحويل بين الفروع (' + tr2.number + ')', toLoc: locName(init, target.loc), toSec: secName(init, target.sec),
+        });
+        return await track(row.awb);
+      } catch (e) {
+        takeErr = e;
+        ctx.log(row.awb, 'تنبيه Take in here: ' + e.message, 'warn');
+      }
+    }
+
+    try {
+      const tr = await transferBetween([row.awb], aLoc, aSec, target.loc, target.sec, 'نقل تلقائي إلى الفرع المحدد');
+      result.actions.push('تحويل ' + tr.number);
+      ctx.log(row.awb, 'تحويل: ' + tt.location + ' / ' + tt.section + ' ← ' + locName(init, target.loc) + ' / ' + secName(init, target.sec) + ' (' + tr.number + ')');
+      recordMisroute({
+        awb: row.awb, foundLoc: origLoc, foundSec: origSec, manifest: '',
+        action: 'تحويل بين الفروع (' + tr.number + ')', toLoc: locName(init, target.loc), toSec: secName(init, target.sec),
+      });
+      return await track(row.awb);
+    } catch (e) {
+      throw new Error(
+        'تعذّر نقل الشحنة من ' + tt.location + ' / ' + tt.section + ' إلى الفرع المحدد' +
+        (takeErr ? ' (Take in here: ' + takeErr.message + ')' : '') + ' — ' + e.message
+      );
+    }
+  }
+
   async function executeOne(row, from, to, init, ctx) {
     const result = {
       awb: row.awb, ok: false, actions: [], error: null, final: null, note: null,
@@ -540,87 +665,7 @@
         secIdByName(init, tt.section) === from.sec;
     }
 
-    // يوصل الشحنة إلى الفرع والقسم المحددين بأي طريقة متاحة، ويعيد التحقق من النظام.
-    async function ensureAtFrom(depth) {
-      let tt = await track(row.awb);
-      if (atFrom(tt)) return tt;
-
-      const aLoc = locIdByName(init, tt.location);
-      const aSec = secIdByName(init, tt.section);
-      if (aLoc == null) throw new Error('فرع غير معروف لدى النظام: ' + tt.location);
-      if (aSec == null) throw new Error('قسم غير معروف: ' + tt.section);
-
-      if (aLoc === from.loc) {
-        try {
-          const tr = await internalTransfer([row.awb], from.loc, aSec, from.sec);
-          result.actions.push('تحويل داخلي ' + tr.number);
-          ctx.log(row.awb, 'تحويل داخلي: ' + tt.section + ' ← ' + secName(init, from.sec) + ' (' + tr.number + ')');
-          return await track(row.awb);
-        } catch (e) {
-          if (depth >= 2) throw e;
-          const draftNow = ctx.getDraft();
-          const others = findOtherDrafts(tt, draftNow ? draftNow.id : null);
-          if (!others.length) throw e;
-          const line = others[0].line || {};
-          const billId = line.billId != null ? line.billId : (line.Bill_ID != null ? line.Bill_ID : row.awb);
-          await mf('remove', { id: others[0].manifest.id, billId: billId });
-          ctx.log(row.awb, 'فصل من مسودة ' + others[0].manifest.number, 'warn');
-          return ensureAtFrom(depth + 1);
-        }
-      }
-
-      // فرع مختلف: جرّب Take in here أولًا إن أمكن، وإلا حوّل من الفرع الحالي للشحنة.
-      const origLoc = tt.location;
-      const origSec = tt.section;
-      let takeErr = null;
-      if (resolveOk) {
-        try {
-          await takeInHere(row.awb, from.sec);
-          result.actions.push('Take in here');
-          ctx.log(row.awb, 'أُدخلت هنا (Take in here) من ' + tt.location + ' / ' + tt.section + ' ← ' + secName(init, from.sec));
-          tt = await track(row.awb);
-          if (atFrom(tt)) {
-            recordMisroute({
-              awb: row.awb, foundLoc: origLoc, foundSec: origSec, manifest: '',
-              action: 'Take in here', toLoc: locName(init, from.loc), toSec: secName(init, from.sec),
-            });
-            return tt;
-          }
-          const a2Loc = locIdByName(init, tt.location);
-          const a2Sec = secIdByName(init, tt.section);
-          if (a2Loc == null || a2Sec == null) {
-            throw new Error('تم تنفيذ Take in here لكن الموقع بعدها غير معروف: ' + tt.location);
-          }
-          const tr2 = await transferBetween([row.awb], a2Loc, a2Sec, from.loc, from.sec, 'نقل تلقائي إلى الفرع المختار');
-          result.actions.push('تحويل ' + tr2.number);
-          ctx.log(row.awb, 'تحويل: ' + tt.location + ' / ' + tt.section + ' ← ' + locName(init, from.loc) + ' / ' + secName(init, from.sec) + ' (' + tr2.number + ')');
-          recordMisroute({
-            awb: row.awb, foundLoc: origLoc, foundSec: origSec, manifest: '',
-            action: 'تحويل بين الفروع (' + tr2.number + ')', toLoc: locName(init, from.loc), toSec: secName(init, from.sec),
-          });
-          return await track(row.awb);
-        } catch (e) {
-          takeErr = e;
-          ctx.log(row.awb, 'تنبيه Take in here: ' + e.message, 'warn');
-        }
-      }
-
-      try {
-        const tr = await transferBetween([row.awb], aLoc, aSec, from.loc, from.sec, 'نقل تلقائي إلى الفرع المختار');
-        result.actions.push('تحويل ' + tr.number);
-        ctx.log(row.awb, 'تحويل: ' + tt.location + ' / ' + tt.section + ' ← ' + locName(init, from.loc) + ' / ' + secName(init, from.sec) + ' (' + tr.number + ')');
-        recordMisroute({
-          awb: row.awb, foundLoc: origLoc, foundSec: origSec, manifest: '',
-          action: 'تحويل بين الفروع (' + tr.number + ')', toLoc: locName(init, from.loc), toSec: secName(init, from.sec),
-        });
-        return await track(row.awb);
-      } catch (e) {
-        throw new Error(
-          'تعذّر نقل الشحنة من ' + tt.location + ' / ' + tt.section + ' إلى الفرع المختار' +
-          (takeErr ? ' (Take in here: ' + takeErr.message + ')' : '') + ' — ' + e.message
-        );
-      }
-    }
+    // التوجيه للهدف يتم عبر ensureLanded (بالأعلى).
 
     try {
       if (row.blocked) throw new Error(row.blocked);
@@ -658,7 +703,7 @@
       }
 
       if (!row.skipLocation) {
-        t = await ensureAtFrom(0);
+        t = await ensureLanded(row, from, init, ctx, result, 0);
         if (!atFrom(t)) {
           throw new Error('الشحنة ليست بعدُ في الفرع/القسم المحدد (الحالي: ' + t.location + ' / ' + t.section + ')');
         }
@@ -801,6 +846,292 @@
     return run;
   }
 
+  /* ===================== وضع الاستلام من أي فرع ===================== */
+  // «من» تلقائي: يُبحث عن مكان كل شحنة، و«إلى» هو موقع الاستلام المحدد.
+  // صحيحة التوجيه تُستلم، والخاطئة تُحوَّل من مكانها إلى المحدد ثم تُستلم،
+  // وتُسجَّل كل تصحيحات الفروع في سجل التصحيحات.
+
+  async function planRowReceive(awb, to, init) {
+    const row = {
+      awb: awb,
+      location: '—',
+      section: '—',
+      status: '—',
+      pod: null,
+      steps: [],
+      blocked: null,
+      doneAtTarget: false,
+    };
+
+    let t;
+    try {
+      t = await track(awb);
+    } catch (e) {
+      row.blocked = 'تعذّر قراءة الشحنة: ' + e.message;
+      return row;
+    }
+
+    row.location = t.location || '—';
+    row.section = t.section || '—';
+    row.status = t.status || '—';
+
+    let podInfo = null;
+    try {
+      const pod = await podSearch(awb);
+      const p = pod.row;
+      if (p) {
+        podInfo = {
+          statusId: Number(p.StatusID),
+          statusName: p.StatusName || statusName(p.StatusID),
+          editable: !!p.Editable,
+          leave: LEAVE_STATUSES.has(Number(p.StatusID)),
+          change: CHANGE_TO_28.has(Number(p.StatusID)),
+        };
+        row.pod = podInfo;
+      }
+    } catch (e) {
+      row.pod = { error: e.message };
+    }
+
+    const resolveOk = canResolve(init);
+    const ownLoc = init.location;
+    const transit = findTransit(t);
+
+    if (transit) {
+      if (transit.manifest.toLoc === to.loc) {
+        row.steps.push({
+          op: 'receive',
+          label: 'استلام من ' + transit.manifest.number,
+        });
+        if (transit.manifest.toSec !== to.sec) {
+          row.steps.push({
+            op: 'section',
+            label: 'تحويل داخلي: ' + secName(init, transit.manifest.toSec) + ' ← ' + secName(init, to.sec),
+          });
+        }
+      } else if (resolveOk) {
+        row.steps.push({
+          op: 'redirect',
+          label: 'Take in here — إدخالها هنا في ' + secName(init, to.sec),
+        });
+        if (ownLoc !== to.loc) {
+          row.steps.push({
+            op: 'transfer',
+            label: 'تحويل: ' + locName(init, ownLoc) + ' ← ' + locName(init, to.loc),
+          });
+        }
+      } else {
+        row.blocked = 'في الطريق إلى ' + transit.manifest.to + ' (' + transit.manifest.number + ') — ولا توجد صلاحية Take in here لإدخالها هنا';
+      }
+      return row;
+    }
+
+    const aLoc = locIdByName(init, t.location);
+    const aSec = secIdByName(init, t.section);
+
+    if (aLoc == null && aSec == null) {
+      if (podInfo && podInfo.leave) {
+        row.doneAtTarget = true;
+        row.steps.push({
+          op: 'note',
+          label: 'حالة نهائية — لا يلزم استلام',
+        });
+      } else if (resolveOk) {
+        row.steps.push({
+          op: 'redirect',
+          label: 'Take in here — بدون فرع مسند، تُدخل هنا في ' + secName(init, to.sec),
+        });
+        if (ownLoc !== to.loc) {
+          row.steps.push({
+            op: 'transfer',
+            label: 'تحويل: ' + locName(init, ownLoc) + ' ← ' + locName(init, to.loc),
+          });
+        }
+      } else {
+        row.blocked = 'بدون فرع مسند ولا توجد صلاحية Take in here لإدخالها هنا';
+      }
+      return row;
+    }
+
+    if (aLoc == null) {
+      row.blocked = 'فرع غير معروف لدى النظام: ' + t.location;
+      return row;
+    }
+    if (aSec == null) {
+      row.blocked = 'قسم غير معروف: ' + t.section;
+      return row;
+    }
+
+    if (aLoc === to.loc && aSec === to.sec) {
+      row.doneAtTarget = true;
+    } else if (aLoc === to.loc) {
+      row.steps.push({
+        op: 'section',
+        label: 'تحويل داخلي: ' + t.section + ' ← ' + secName(init, to.sec),
+      });
+    } else if (resolveOk && to.loc === ownLoc) {
+      row.steps.push({
+        op: 'redirect',
+        label: 'Take in here من ' + t.location + ' / ' + t.section + ' ← ' + secName(init, to.sec),
+      });
+    } else if (resolveOk) {
+      row.steps.push({
+        op: 'redirect',
+        label: 'Take in here في ' + locName(init, ownLoc) + ' / ' + secName(init, to.sec),
+      });
+      row.steps.push({
+        op: 'transfer',
+        label: 'تحويل: ' + locName(init, ownLoc) + ' ← ' + locName(init, to.loc) + ' / ' + secName(init, to.sec),
+      });
+    } else {
+      row.steps.push({
+        op: 'transfer',
+        label: 'نقل من ' + t.location + ' / ' + t.section + ' ← ' + locName(init, to.loc) + ' / ' + secName(init, to.sec),
+      });
+    }
+
+    return row;
+  }
+
+  async function executeReceiveOne(row, to, init, ctx) {
+    const result = {
+      awb: row.awb, ok: false, actions: [], error: null, final: null, note: null,
+      before: {
+        status: row.status || '',
+        location: row.location || '',
+        section: row.section || '',
+        pod: row.pod && row.pod.statusId != null ? ('#' + row.pod.statusId + ' ' + (row.pod.statusName || '')) : '',
+      },
+    };
+
+    if (row.doneAtTarget) {
+      result.ok = true;
+      result.note = 'موجودة بالفعل في موقع الاستلام';
+      result.final = row.location + ' / ' + row.section + ' · ' + row.status;
+      ctx.log(row.awb, result.note);
+      return result;
+    }
+
+    const resolveOk = canResolve(init);
+
+    try {
+      if (row.blocked) throw new Error(row.blocked);
+
+      let t = await track(row.awb);
+      const transit = findTransit(t);
+      if (transit) {
+        if (transit.manifest.toLoc === to.loc) {
+          await receive(transit.manifest.id, row.awb);
+          result.actions.push('استلام من ' + transit.manifest.number);
+          ctx.log(row.awb, 'استلام من ' + transit.manifest.number);
+        } else if (resolveOk) {
+          try {
+            await takeInHere(row.awb, to.sec);
+            result.actions.push('Take in here');
+            ctx.log(row.awb, 'أُدخلت هنا (Take in here) بدل الاستلام من ' + transit.manifest.number);
+            recordMisroute({
+              awb: row.awb, foundLoc: t.location, foundSec: t.section,
+              manifest: transit.manifest.number + ' ← ' + transit.manifest.to,
+              action: 'Take in here', toLoc: locName(init, to.loc), toSec: secName(init, to.sec),
+            });
+          } catch (e) {
+            ctx.log(row.awb, 'فشل Take in here: ' + e.message, 'error');
+            throw new Error('فشل Take in here بدل ' + transit.manifest.number + ': ' + e.message);
+          }
+        } else {
+          throw new Error('في الطريق إلى ' + transit.manifest.to + ' (' + transit.manifest.number + ') ولا توجد صلاحية Take in here');
+        }
+        t = await track(row.awb);
+      }
+
+      t = await ensureLanded(row, to, init, ctx, result, 0);
+      if (locIdByName(init, t.location) !== to.loc || secIdByName(init, t.section) !== to.sec) {
+        throw new Error('الشحنة ليست بعدُ في موقع الاستلام المحدد (الحالي: ' + t.location + ' / ' + t.section + ')');
+      }
+      ctx.log(row.awb, 'تم الاستلام في ' + locName(init, to.loc) + ' / ' + secName(init, to.sec));
+      result.ok = true;
+    } catch (e) {
+      result.error = e.message;
+      ctx.log(row.awb, 'فشل: ' + e.message, 'error');
+    }
+
+    try {
+      const t2 = await track(row.awb);
+      result.final = t2.location + ' / ' + t2.section + ' · ' + t2.status;
+    } catch (e) {}
+
+    return result;
+  }
+
+  async function executeReceivePlan(plan, hooks) {
+    const to = plan.to;
+    const init = state.meta;
+
+    const run = {
+      at: new Date().toISOString(),
+      user: init.user,
+      mode: 'receive',
+      from: null,
+      to: to,
+      fromName: 'تلقائي (مكان الشحنة)',
+      toName: locName(init, to.loc) + ' / ' + secName(init, to.sec),
+      dispatchRequested: false,
+      events: [],
+      rows: [],
+      draft: null,
+      dispatched: null,
+      dispatchError: null,
+    };
+
+    function log(awb, message, level) {
+      const ev = { t: timeHM(), awb: String(awb), message: message, level: level || 'info' };
+      run.events.push(ev);
+      if (hooks && hooks.onEvent) {
+        try { hooks.onEvent(ev); } catch (e) {}
+      }
+    }
+
+    const ctx = {
+      log: log,
+      getDraft: function () { return null; },
+    };
+
+    for (const awb of plan.awbs) {
+      const row = await planRowReceive(awb, to, init);
+      let res;
+      if (row.blocked) {
+        res = {
+          awb: awb, ok: false, actions: [], error: row.blocked, final: null, note: null,
+          before: {
+            status: row.status || '',
+            location: row.location || '',
+            section: row.section || '',
+            pod: row.pod && row.pod.statusId != null ? ('#' + row.pod.statusId + ' ' + (row.pod.statusName || '')) : '',
+          },
+        };
+        log(awb, 'فشل: ' + row.blocked, 'error');
+        try {
+          const t = await track(awb);
+          res.final = t.location + ' / ' + t.section + ' · ' + t.status;
+        } catch (e) {}
+      } else {
+        res = await executeReceiveOne(row, to, init, ctx);
+      }
+      run.rows.push(res);
+      if (hooks && hooks.onRow) {
+        try { hooks.onRow(res); } catch (e) {}
+      }
+    }
+
+    run.summary = {
+      total: run.rows.length,
+      ok: run.rows.filter(function (r) { return r.ok; }).length,
+      failed: run.rows.filter(function (r) { return !r.ok; }).length,
+    };
+    run.finishedAt = new Date().toISOString();
+    return run;
+  }
+
   /* ================================ الواجهة ============================= */
 
   const CSS = `
@@ -858,6 +1189,10 @@
   }
   .mfy-tab.active { background: linear-gradient(135deg, #0f766e, #1d6fb8); color: #fff; box-shadow: 0 4px 12px -4px rgba(15,118,110,.55); }
   .mfy-pane[hidden] { display: none; }
+  .mw-mode-toggle { display: flex; gap: 4px; background: #e8f1ee; border: 1px solid #d7e5e0; border-radius: 12px; padding: 4px; margin: 0 0 12px; }
+  .mw-mode-btn { flex: 1; border: 1px solid transparent; background: transparent; color: #52707c; padding: 8px 10px; border-radius: 9px; font-size: 13px; font-weight: 800; cursor: pointer; transition: background .15s ease, color .15s ease, box-shadow .15s ease; }
+  .mw-mode-btn.active { background: linear-gradient(135deg, #0f766e, #1d6fb8); color: #fff; box-shadow: 0 4px 12px -4px rgba(15,118,110,.55); }
+  .mw-from-auto { opacity: .55; pointer-events: none; }
   .mfy-lbl { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13.5px; font-weight: 800; color: #134e4a; margin: 0 0 6px; }
   .mfy-lbl .side { display: inline-flex; align-items: center; gap: 7px; }
   .mfy-muted { color: #64748b; font-size: 12.5px; font-weight: 600; }
@@ -1072,6 +1407,10 @@
         </div>
 
         <section class="mfy-pane" data-pane="run">
+          <div class="mw-mode-toggle" role="tablist" aria-label="وضع التشغيل">
+            <button class="mw-mode-btn active" id="mfy-modeManifest" type="button">تجميع مانيفست</button>
+            <button class="mw-mode-btn" id="mfy-modeReceive" type="button">استلام من أي فرع</button>
+          </div>
           <div class="mfy-lbl">
             <span>أرقام الشحنات</span>
             <span class="side">
@@ -1083,7 +1422,7 @@
 
           <div class="mfy-pairs">
             <div class="mfy-field">
-              <div class="cap">من</div>
+              <div class="cap" id="mfy-fromCap">من</div>
               <div class="mfy-selrow">
                 <div><label class="mfy-mini">الفرع</label>
                   <div class="mw-combo" id="mfy-fromLoc">
@@ -1153,7 +1492,7 @@
                 <input type="checkbox" id="mfy-chkConfirm" />
                 <span>راجعتُ الخطة أعلاه، وأوافق على تنفيذ العمليات على النظام.</span>
               </label>
-              <div class="mfy-opts">
+              <div class="mfy-opts" id="mfy-dispatchOpt">
                 <label><input type="checkbox" id="mfy-chkDispatch" /> إرسال المانيفست بعد الإضافة</label>
               </div>
               <div class="mfy-actions">
@@ -1265,6 +1604,7 @@
     busy: false,
     selectedLog: null,
     lastRun: null,
+    mode: 'manifest',
   };
 
   let toastTimer = null;
@@ -1494,6 +1834,7 @@
     initCombo('mfy-toLoc', locs, toLoc);
     initCombo('mfy-toSec', secs, toSec);
 
+    if (saved.mode) setMode(saved.mode, false);
     if (saved.awbs) $('mfy-awbs').value = saved.awbs;
     updateCount();
   }
@@ -1531,6 +1872,7 @@
       toLoc: getComboValue('mfy-toLoc'),
       toSec: getComboValue('mfy-toSec'),
       awbs: $('mfy-awbs').value,
+      mode: state.mode,
     });
   }
 
@@ -1539,6 +1881,42 @@
       loc: getComboValue(prefix + 'Loc'),
       sec: getComboValue(prefix + 'Sec'),
     };
+  }
+
+  function setComboDisabled(key, disabled) {
+    const els = comboEls(key);
+    if (!els.root) return;
+    const btn = els.root.querySelector('.mw-combo-btn');
+    if (btn) btn.disabled = disabled;
+    if (els.search) els.search.disabled = disabled;
+  }
+
+  function setMode(mode, fire) {
+    state.mode = mode === 'receive' ? 'receive' : 'manifest';
+    const bm = $('mfy-modeManifest');
+    const br = $('mfy-modeReceive');
+    if (bm) bm.classList.toggle('active', state.mode === 'manifest');
+    if (br) br.classList.toggle('active', state.mode === 'receive');
+    const fields = root.querySelectorAll('.mfy-field');
+    const fromField = fields && fields[0] ? fields[0] : null;
+    const cap = $('mfy-fromCap');
+    const dispOpt = $('mfy-dispatchOpt');
+    if (state.mode === 'receive') {
+      if (fromField) fromField.classList.add('mw-from-auto');
+      if (cap) cap.textContent = 'من — تلقائي (يُبحث عن مكان الشحنة)';
+      setComboDisabled('mfy-fromLoc', true);
+      setComboDisabled('mfy-fromSec', true);
+      if (dispOpt) dispOpt.style.display = 'none';
+      $('mfy-previewHint').textContent = 'وضع الاستلام: حدّد «إلى» فقط — مكان كل شحنة يُبحث تلقائيًا.';
+    } else {
+      if (fromField) fromField.classList.remove('mw-from-auto');
+      if (cap) cap.textContent = 'من';
+      setComboDisabled('mfy-fromLoc', false);
+      setComboDisabled('mfy-fromSec', false);
+      if (dispOpt) dispOpt.style.display = '';
+      $('mfy-previewHint').textContent = '';
+    }
+    if (fire) invalidate();
   }
 
   function swapPairs() {
@@ -1553,7 +1931,8 @@
   }
 
   function inputsKey(awbs, from, to) {
-    return awbs.join(',') + '|' + from.loc + '/' + from.sec + '|' + to.loc + '/' + to.sec;
+    return (state.mode || 'manifest') + '|' + awbs.join(',') + '|' +
+      (state.mode === 'receive' ? 'auto' : from.loc + '/' + from.sec) + '|' + to.loc + '/' + to.sec;
   }
 
   function invalidate() {
@@ -1574,11 +1953,11 @@
     }
     const from = readPair('mfy-from');
     const to = readPair('mfy-to');
-    if (from.loc == null || from.sec == null || to.loc == null || to.sec == null) {
-      toast('يجب اختيار الفرع والقسم في «من» و«إلى» أولًا', true);
+    if (to.loc == null || to.sec == null || (state.mode === 'manifest' && (from.loc == null || from.sec == null))) {
+      toast(state.mode === 'receive' ? 'يجب اختيار فرع وقسم الاستلام في «إلى» أولًا' : 'يجب اختيار الفرع والقسم في «من» و«إلى» أولًا', true);
       return;
     }
-    if (from.loc === to.loc && from.sec === to.sec) {
+    if (state.mode === 'manifest' && from.loc === to.loc && from.sec === to.sec) {
       toast('«من» و«إلى» متطابقان: نفس الفرع والقسم', true);
       return;
     }
@@ -1592,22 +1971,30 @@
         fillSelects(init);
         setConn(true, init.user + ' · ' + init.locationName);
       }
-      const draft = await findTargetDraft(from, to);
+      const draft = state.mode === 'manifest' ? await findTargetDraft(from, to) : null;
       const rows = [];
       for (let i = 0; i < awbs.length; i++) {
         const awb = awbs[i];
         $('mfy-previewHint').textContent = 'جارٍ فحص الشحنة ' + awb + ' (' + (i + 1) + '/' + awbs.length + ')…';
-        rows.push(await planRow(awb, from, to, state.meta, draft ? draft.id : null));
+        rows.push(state.mode === 'receive'
+          ? await planRowReceive(awb, to, state.meta)
+          : await planRow(awb, from, to, state.meta, draft ? draft.id : null));
       }
       const plan = {
+        mode: state.mode,
         awbs: awbs,
-        from: from,
+        from: state.mode === 'receive' ? null : from,
         to: to,
         draft: draft,
         rows: rows,
         key: inputsKey(awbs, from, to),
         stale: false,
-        summary: {
+        summary: state.mode === 'receive' ? {
+          total: rows.length,
+          ready: rows.filter(function (r) { return !r.blocked && !r.doneAtTarget; }).length,
+          onTarget: rows.filter(function (r) { return r.doneAtTarget; }).length,
+          blocked: rows.filter(function (r) { return r.blocked; }).length,
+        } : {
           total: rows.length,
           ready: rows.filter(function (r) { return !r.blocked && !r.onTarget; }).length,
           onTarget: rows.filter(function (r) { return r.onTarget; }).length,
@@ -1636,6 +2023,9 @@
     if (row.blocked) {
       return '<div class="mfy-steps"><span class="mfy-step bad">' + escapeHtml(row.blocked) + '</span></div>';
     }
+    if (row.doneAtTarget) {
+      return '<span class="mfy-step done">في موقع الاستلام</span>';
+    }
     if (row.onTarget) {
       return '<span class="mfy-step done">✔ على المانيفست</span>';
     }
@@ -1645,12 +2035,15 @@
     }).join('') + '</div>';
   }
 
-  function podCell(p) {
+  function podCell(p, receiveMode) {
     if (!p) return '<span class="mfy-muted">—</span>';
     if (p.error) return '<span class="mfy-muted">—</span>';
-    const change = CHANGE_TO_28.has(Number(p.statusId));
+    const change = !receiveMode && CHANGE_TO_28.has(Number(p.statusId));
+    const fixedLabel = receiveMode
+      ? (LEAVE_STATUSES.has(Number(p.statusId)) ? 'ثابتة' : 'بدون تغيير')
+      : 'ثابتة';
     return '#' + escapeHtml(p.statusId) + ' ' +
-      (change ? '<span class="mfy-pill warn">← ' + TARGET_STATUS + '</span>' : '<span class="mfy-pill">ثابتة</span>') +
+      (change ? '<span class="mfy-pill warn">← ' + TARGET_STATUS + '</span>' : '<span class="mfy-pill">' + fixedLabel + '</span>') +
       '<div class="mfy-sub">' + escapeHtml(p.statusName || '') + '</div>';
   }
 
@@ -1663,6 +2056,7 @@
     $('mfy-execute').disabled = true;
     $('mfy-dispatch').hidden = true;
 
+    $('mfy-draftBox').hidden = plan.mode === 'receive';
     if (plan.draft) {
       $('mfy-draftNum').textContent = plan.draft.number;
       $('mfy-draftState').textContent = 'مسودة موجودة';
@@ -1675,7 +2069,7 @@
     $('mfy-sum').innerHTML =
       '<span class="mfy-pill">' + s.total + ' شحنة</span>' +
       '<span class="mfy-pill ok">' + s.ready + ' جاهزة</span>' +
-      (s.onTarget ? '<span class="mfy-pill ok">' + s.onTarget + ' على المانيفست</span>' : '') +
+      (s.onTarget ? '<span class="mfy-pill ok">' + s.onTarget + (plan.mode === 'receive' ? ' في موقع الاستلام' : ' على المانيفست') + '</span>' : '') +
       (s.blocked ? '<span class="mfy-pill bad">' + s.blocked + ' ذات ملاحظات</span>' : '');
 
     $('mfy-planBody').innerHTML = plan.rows.map(function (r) {
@@ -1683,7 +2077,7 @@
         '<td class="awb">' + escapeHtml(r.awb) + '</td>' +
         '<td>' + escapeHtml(r.status) +
           '<div class="mfy-sub">' + escapeHtml(r.location) + ' / ' + escapeHtml(r.section) + '</div></td>' +
-        '<td>' + podCell(r.pod) + '</td>' +
+        '<td>' + podCell(r.pod, plan.mode === 'receive') + '</td>' +
         '<td>' + planCell(r) + '</td>' +
         '</tr>';
     }).join('');
@@ -1781,27 +2175,41 @@
       return;
     }
 
-    const dispatch = $('mfy-chkDispatch').checked;
-    const ok = await mwConfirm(
-      'تأكيد التنفيذ',
-      'سيتم تنفيذ العمليات على النظام فعليًا:\n' +
-      '- تغيير حالة POD عند الحاجة\n' +
-      '- تحويل داخلي / استلام عند الحاجة\n' +
-      '- إضافة الشحنات إلى المانيفست' +
-      (dispatch ? '\n- وإرسال المانيفست' : '') +
-      '\n\nهل أنت متأكد؟',
-      'تنفيذ العمليات',
-      true
-    );
+    const dispatch = state.mode === 'manifest' && $('mfy-chkDispatch').checked;
+    const ok = state.mode === 'receive'
+      ? await mwConfirm(
+          'تأكيد الاستلام',
+          'سيتم استلام الشحنات في ' + locName(state.meta, to.loc) + ' / ' + secName(state.meta, to.sec) + ':\n' +
+          '- استلام الشحنات الموجّهة صحيحًا إلى هذا الفرع\n' +
+          '- Take in here / تحويل الشحنات الموجودة في فروع أخرى أو الموجّهة خطأ\n' +
+          '- نقل داخلي إلى القسم المحدد عند الحاجة\n' +
+          '- تسجيل كل تصحيحات الفروع في سجل التصحيحات\n\n' +
+          'هل أنت متأكد؟',
+          'تنفيذ الاستلام',
+          true
+        )
+      : await mwConfirm(
+          'تأكيد التنفيذ',
+          'سيتم تنفيذ العمليات على النظام فعليًا:\n' +
+          '- تغيير حالة POD عند الحاجة\n' +
+          '- تحويل داخلي / استلام عند الحاجة\n' +
+          '- إضافة الشحنات إلى المانيفست' +
+          (dispatch ? '\n- وإرسال المانيفست' : '') +
+          '\n\nهل أنت متأكد؟',
+          'تنفيذ العمليات',
+          true
+        );
     if (!ok) return;
 
-    setBusy(true, 'جارٍ تنفيذ العمليات…');
+    setBusy(true, state.mode === 'receive' ? 'جارٍ تنفيذ الاستلام…' : 'جارٍ تنفيذ العمليات…');
     setupLiveRows(state.plan.awbs);
     try {
-      const run = await executePlan(state.plan, dispatch, {
-        onEvent: liveEvent,
-        onRow: liveRowDone,
-      });
+      const run = state.mode === 'receive'
+        ? await executeReceivePlan(state.plan, { onEvent: liveEvent, onRow: liveRowDone })
+        : await executePlan(state.plan, dispatch, {
+            onEvent: liveEvent,
+            onRow: liveRowDone,
+          });
       state.plan = null;
       setBusy(false, '');
       renderRun(run);
@@ -2021,7 +2429,7 @@
     lines.push('المستخدم: ' + run.user);
     lines.push('من: ' + run.fromName);
     lines.push('إلى: ' + run.toName);
-    lines.push('المانيفست: ' + (run.draft ? run.draft.number : 'لم يُنشأ'));
+    lines.push(run.mode === 'receive' ? ('الوضع: استلام في ' + (run.toName || '')) : ('المانيفست: ' + (run.draft ? run.draft.number : 'لم يُنشأ')));
     lines.push('');
     (run.events || []).forEach(function (ev) {
       lines.push(ev.t + '  ' + ev.awb + '  ' + ev.message);
@@ -2208,7 +2616,7 @@
     rows.push(['المستخدم', run.user || '']);
     rows.push(['من', run.fromName || '']);
     rows.push(['إلى', run.toName || '']);
-    rows.push(['المانيفست', run.draft ? run.draft.number : 'لم يُنشأ']);
+    rows.push([run.mode === 'receive' ? 'الوضع' : 'المانيفست', run.mode === 'receive' ? ('استلام في ' + (run.toName || '')) : (run.draft ? run.draft.number : 'لم يُنشأ')]);
     rows.push(['حالة الإرسال', run.dispatched ? ('تم إرسال ' + run.dispatched) : (run.dispatchError ? ('فشل الإرسال: ' + run.dispatchError) : 'مسودة — لم تُرسل')]);
     rows.push(['النتيجة', (run.summary ? run.summary.ok : 0) + ' نجحت · ' + (run.summary ? run.summary.failed : 0) + ' فشلت']);
     rows.push([]);
@@ -2369,6 +2777,9 @@
   shadow.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' && confirmResolver) mwCloseConfirm(false);
   });
+
+  $('mfy-modeManifest').addEventListener('click', function () { setMode('manifest', true); });
+  $('mfy-modeReceive').addEventListener('click', function () { setMode('receive', true); });
 
   $('mfy-preview').addEventListener('click', doPreview);
   $('mfy-execute').addEventListener('click', doExecute);
