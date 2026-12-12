@@ -1207,7 +1207,7 @@
   .mfy-pairs { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: stretch; margin-top: 10px; }
   .mfy-field { background: #ffffff; border: 1px solid #dbe7e3; border-radius: 14px; padding: 8px 10px 10px; min-width: 0; box-shadow: 0 2px 8px -4px rgba(15,23,42,.08); transition: border-color .15s ease, box-shadow .15s ease; }
   .mfy-field:hover { border-color: #7fb8ad; box-shadow: 0 4px 14px -6px rgba(13,148,136,.25); }
-  .mfy-field .cap { font-size: 12px; font-weight: 800; color: #0f766e; letter-spacing: .3px; margin: 0 0 6px; }
+  .mfy-field .cap { font-size: 12px; font-weight: 800; color: #0f766e; letter-spacing: .3px; margin: 0 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mfy-selrow { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
   .mfy-mini { display: block; font-size: 11px; color: #64748b; font-weight: 700; margin: 0 0 4px; }
   .mw-swap {
@@ -1225,6 +1225,7 @@
     transition: border-color .15s ease, box-shadow .15s ease;
   }
   .mw-combo-btn:hover { border-color: #7fb8ad; }
+  .mw-combo-btn:disabled { opacity: .55; cursor: not-allowed; background: #f1f5f4; }
   .mw-combo.open .mw-combo-btn { border-color: #14b8a6; box-shadow: 0 0 0 3px rgba(20,184,166,.15); }
   .mw-combo-val { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mw-combo-caret { color: #0e7490; flex: none; transition: transform .15s ease; font-size: 12px; }
@@ -1805,14 +1806,13 @@
         const rawId = item.getAttribute('data-id');
         setComboValue(key, rawId === 'auto' ? 'auto' : Number(rawId), true);
         if (key === 'mfy-fromLoc') {
+          // «تلقائي» اختيار عادي في القايمة: الفرع يفضل قابل للتغيير، والقسم بس يتعطل.
           const isAuto = getComboValue('mfy-fromLoc') === 'auto';
           setComboDisabled('mfy-fromSec', isAuto);
           const capEl = $('mfy-fromCap');
-          if (capEl) capEl.textContent = isAuto ? 'من — تلقائي (يُبحث عن مكان الشحنة)' : 'من';
+          if (capEl) capEl.textContent = isAuto ? 'من — تلقائي' : 'من';
           const dispOptEl = $('mfy-dispatchOpt');
           if (dispOptEl) dispOptEl.style.display = isAuto ? 'none' : '';
-          const fields = root.querySelectorAll('.mfy-field');
-          if (fields && fields[0]) fields[0].classList.toggle('mw-from-auto', isAuto);
         }
         closeCombo(key);
       });
@@ -1914,7 +1914,7 @@
     const dispOpt = $('mfy-dispatchOpt');
     if (state.mode === 'receive') {
       if (fromField) fromField.classList.add('mw-from-auto');
-      if (cap) cap.textContent = 'من — تلقائي (يُبحث عن مكان الشحنة)';
+      if (cap) cap.textContent = 'من — تلقائي';
       setComboValue('mfy-fromLoc', 'auto', false);
       setComboDisabled('mfy-fromLoc', true);
       setComboDisabled('mfy-fromSec', true);
