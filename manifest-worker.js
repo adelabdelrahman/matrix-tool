@@ -1107,6 +1107,7 @@
 
           <div class="mfy-actions">
             <button class="mfy-btn primary" id="mfy-preview">معاينة · قراءة فقط</button>
+            <button class="mfy-btn ghost" id="mfy-clearAll" type="button">بدء عمل جديد</button>
             <span class="mfy-hint" id="mfy-previewHint"></span>
           </div>
 
@@ -1455,6 +1456,27 @@
 
     if (saved.awbs) $('mfy-awbs').value = saved.awbs;
     updateCount();
+  }
+
+  function clearRunScreen() {
+    $('mfy-awbs').value = '';
+    updateCount();
+    state.plan = null;
+    state.lastRun = null;
+    $('mfy-result').hidden = true;
+    $('mfy-after').hidden = true;
+    $('mfy-execBlock').hidden = false;
+    $('mfy-chkConfirm').checked = false;
+    $('mfy-chkDispatch').checked = false;
+    $('mfy-execute').disabled = true;
+    $('mfy-previewHint').textContent = '';
+    $('mfy-planBody').innerHTML = '';
+    $('mfy-execBody').innerHTML = '';
+    $('mfy-sum').innerHTML = '';
+    $('mfy-execSum').innerHTML = '';
+    saveLast();
+    try { $('mfy-awbs').focus(); } catch (e) {}
+    toast('تم مسح بيانات الشاشة — ابدأ عملًا جديدًا');
   }
 
   function updateCount() {
@@ -2389,11 +2411,19 @@
     return permState.allowed;
   }
 
-  function mwContainer() {
+  function mwManifestContainer() {
     var existing = document.getElementById('mat-v19-manifest-entry');
     if (existing && existing.parentElement) return { parent: existing.parentElement, after: existing };
     var byBody = document.querySelector('#mat-v19-folder-ui [data-body="manifest"]');
     if (byBody) return { parent: byBody, after: null };
+    var byFolder = document.querySelector('#mat-v19-folder-ui .mat-v19-folder[data-folder="manifest"] .mat-v19-folder-body');
+    if (byFolder) return { parent: byFolder, after: null };
+    return null;
+  }
+
+  function mwContainer() {
+    var manifest = mwManifestContainer();
+    if (manifest) return manifest;
     var folderBody = document.querySelector('#mat-v19-folder-ui .mat-v19-folder-body');
     if (folderBody) return { parent: folderBody, after: null };
     var modeList = document.getElementById('mode-list');
@@ -2404,7 +2434,17 @@
   }
 
   function ensureEntry() {
-    if (document.getElementById(ENTRY_ID)) {
+    var existingEntry = document.getElementById(ENTRY_ID);
+    if (existingEntry) {
+      // عند ظهور قسم المانيفست لاحقًا انقل الزرار إليه (كان قد وُضع مؤقتًا في أول قسم متاح).
+      var manifestTarget = mwManifestContainer();
+      if (manifestTarget && existingEntry.parentElement !== manifestTarget.parent) {
+        if (manifestTarget.after && manifestTarget.after.nextSibling) {
+          manifestTarget.parent.insertBefore(existingEntry, manifestTarget.after.nextSibling);
+        } else {
+          manifestTarget.parent.appendChild(existingEntry);
+        }
+      }
       applyEntryVisibility();
       return true;
     }
@@ -2418,6 +2458,7 @@
     entry.setAttribute('tabindex', '0');
     entry.innerHTML =
       '<span style="display:flex;align-items:center">' +
+        '<span class="mode-icon">📋</span>' +
         '<span class="mw-entry-name"></span>' +
       '</span>' +
       '<span class="mat-v19-entry-tag"></span>';
@@ -2600,6 +2641,9 @@
       invalidate();
       try { $('mfy-awbs').focus(); } catch (e) {}
     });
+
+    var clearAllBtn = $('mfy-clearAll');
+    if (clearAllBtn) clearAllBtn.addEventListener('click', clearRunScreen);
 
     function copyRunAwbs(which) {
       var run = state.lastRun;
