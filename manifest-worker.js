@@ -1209,6 +1209,8 @@
   .mfy-field:hover { border-color: #7fb8ad; box-shadow: 0 4px 14px -6px rgba(13,148,136,.25); }
   .mfy-field .cap { font-size: 12px; font-weight: 800; color: #0f766e; letter-spacing: .3px; margin: 0 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mfy-selrow { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+  .mfy-selrow > div { min-width: 0; }
+  .mw-combo { min-width: 0; }
   .mfy-mini { display: block; font-size: 11px; color: #64748b; font-weight: 700; margin: 0 0 4px; }
   .mw-swap {
     align-self: center; width: 38px; height: 38px; border-radius: 50%; cursor: pointer; font-size: 16px;
@@ -1806,13 +1808,8 @@
         const rawId = item.getAttribute('data-id');
         setComboValue(key, rawId === 'auto' ? 'auto' : Number(rawId), true);
         if (key === 'mfy-fromLoc') {
-          // «تلقائي» اختيار عادي في القايمة: الفرع يفضل قابل للتغيير، والقسم بس يتعطل.
-          const isAuto = getComboValue('mfy-fromLoc') === 'auto';
-          setComboDisabled('mfy-fromSec', isAuto);
-          const capEl = $('mfy-fromCap');
-          if (capEl) capEl.textContent = isAuto ? 'من — تلقائي' : 'من';
-          const dispOptEl = $('mfy-dispatchOpt');
-          if (dispOptEl) dispOptEl.style.display = isAuto ? 'none' : '';
+          // «تلقائي» اختيار عادي في القايمة: الفرع يفضل قابل للتغيير، والقسم يبقى تلقائيًا معطلًا.
+          applyFromAutoState();
         }
         closeCombo(key);
       });
@@ -1831,7 +1828,7 @@
     const hasSec = function (id) { return secs.some(function (s) { return s.id === id; }); };
 
     const fromLoc = saved.fromLoc === 'auto' ? 'auto' : (saved.fromLoc && hasLoc(saved.fromLoc) ? saved.fromLoc : init.location);
-    const fromSec = saved.fromSec && hasSec(saved.fromSec) ? saved.fromSec : init.defaultSection;
+    const fromSec = saved.fromSec === 'auto' ? 'auto' : (saved.fromSec && hasSec(saved.fromSec) ? saved.fromSec : init.defaultSection);
     // «إلى» افتراضيًا فرعك أنت لا بنها — وإن اخترت سابقًا نتذكّر اختيارك.
     const toLoc = saved.toLoc && hasLoc(saved.toLoc) ? saved.toLoc : init.location;
     let toSec = saved.toSec && hasSec(saved.toSec) ? saved.toSec : null;
@@ -1841,11 +1838,12 @@
     }
 
     initCombo('mfy-fromLoc', [{ id: 'auto', name: 'تلقائي — بحث عن مكان الشحنة' }].concat(locs), fromLoc);
-    initCombo('mfy-fromSec', secs, fromSec);
+    initCombo('mfy-fromSec', [{ id: 'auto', name: 'تلقائي — بحث عن مكان الشحنة' }].concat(secs), fromSec);
     initCombo('mfy-toLoc', locs, toLoc);
     initCombo('mfy-toSec', secs, toSec);
 
     if (saved.mode) setMode(saved.mode, false);
+    applyFromAutoState();
     if (saved.awbs) $('mfy-awbs').value = saved.awbs;
     updateCount();
   }
@@ -1902,6 +1900,23 @@
     if (els.search) els.search.disabled = disabled;
   }
 
+  function applyFromAutoState() {
+    const isAuto = getComboValue('mfy-fromLoc') === 'auto';
+    setComboDisabled('mfy-fromSec', isAuto);
+    if (isAuto) {
+      setComboValue('mfy-fromSec', 'auto', false);
+    } else if (getComboValue('mfy-fromSec') === 'auto') {
+      const st = comboState['mfy-fromSec'];
+      const firstReal = st ? st.items.find(function (x) { return x.id !== 'auto'; }) : null;
+      const defSec = (state.meta && state.meta.defaultSection) || (firstReal ? firstReal.id : null);
+      setComboValue('mfy-fromSec', defSec, false);
+    }
+    const capEl = $('mfy-fromCap');
+    if (capEl) capEl.textContent = isAuto ? 'من — تلقائي' : 'من';
+    const dispOptEl = $('mfy-dispatchOpt');
+    if (dispOptEl) dispOptEl.style.display = isAuto ? 'none' : '';
+  }
+
   function setMode(mode, fire) {
     state.mode = mode === 'receive' ? 'receive' : 'manifest';
     const bm = $('mfy-modeManifest');
@@ -1916,6 +1931,7 @@
       if (fromField) fromField.classList.add('mw-from-auto');
       if (cap) cap.textContent = 'من — تلقائي';
       setComboValue('mfy-fromLoc', 'auto', false);
+      applyFromAutoState();
       setComboDisabled('mfy-fromLoc', true);
       setComboDisabled('mfy-fromSec', true);
       if (dispOpt) dispOpt.style.display = 'none';
@@ -1927,7 +1943,7 @@
         setComboValue('mfy-fromLoc', state.meta.location, false);
       }
       setComboDisabled('mfy-fromLoc', false);
-      setComboDisabled('mfy-fromSec', getComboValue('mfy-fromLoc') === 'auto');
+      applyFromAutoState();
       if (dispOpt) dispOpt.style.display = '';
       $('mfy-previewHint').textContent = '';
     }
