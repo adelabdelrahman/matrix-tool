@@ -366,7 +366,7 @@
     const h = await createDraft(
       { loc: fromLoc, sec: fromSec },
       { loc: toLoc, sec: toSec },
-      notes || 'تحويل تلقائي'
+      notes || ''
     );
     let res;
     try {
@@ -400,7 +400,7 @@
   }
 
   async function internalTransfer(awbs, loc, fromSec, toSec) {
-    return transferBetween(awbs, loc, fromSec, loc, toSec, 'تحويل داخلي تلقائي');
+    return transferBetween(awbs, loc, fromSec, loc, toSec, '');
   }
 
   // «Take in here» من نظام Manifest نفسه: وصلت الشحنة إلى فرعك فعليًا رغم توجيهها إلى فرع آخر.
@@ -638,7 +638,7 @@
           if (a2Loc == null || a2Sec == null) {
             throw new Error('تم تنفيذ Take in here لكن الموقع بعدها غير معروف: ' + tt.location);
           }
-          const trx = await transferBetween([row.awb], a2Loc, a2Sec, target.loc, target.sec, 'نقل تلقائي إلى الفرع المحدد');
+          const trx = await transferBetween([row.awb], a2Loc, a2Sec, target.loc, target.sec, '');
           result.actions.push('تحويل ' + trx.number);
           ctx.log(row.awb, 'تحويل: ' + tt.location + ' / ' + tt.section + ' ← ' + locName(init, target.loc) + ' / ' + secName(init, target.sec) + ' (' + trx.number + ')');
           recordMisroute({
@@ -674,7 +674,7 @@
         if (a3Loc == null || a3Sec == null) {
           throw new Error('Stock intake تم لكن الموقع بعدها غير معروف: ' + tt.location);
         }
-        const tr3 = await transferBetween([row.awb], a3Loc, a3Sec, target.loc, target.sec, 'نقل تلقائي إلى الفرع المحدد');
+        const tr3 = await transferBetween([row.awb], a3Loc, a3Sec, target.loc, target.sec, '');
         result.actions.push('تحويل ' + tr3.number);
         ctx.log(row.awb, 'تحويل: ' + tt.location + ' / ' + tt.section + ' ← ' + locName(init, target.loc) + ' / ' + secName(init, target.sec) + ' (' + tr3.number + ')');
         recordMisroute({
@@ -735,7 +735,7 @@
         if (a2Loc == null || a2Sec == null) {
           throw new Error('تم تنفيذ Take in here لكن الموقع بعدها غير معروف: ' + tt.location);
         }
-        const tr2 = await transferBetween([row.awb], a2Loc, a2Sec, target.loc, target.sec, 'نقل تلقائي إلى الفرع المحدد');
+        const tr2 = await transferBetween([row.awb], a2Loc, a2Sec, target.loc, target.sec, '');
         result.actions.push('تحويل ' + tr2.number);
         ctx.log(row.awb, 'تحويل: ' + tt.location + ' / ' + tt.section + ' ← ' + locName(init, target.loc) + ' / ' + secName(init, target.sec) + ' (' + tr2.number + ')');
         recordMisroute({
@@ -750,7 +750,7 @@
     }
 
     try {
-      const tr = await transferBetween([row.awb], aLoc, aSec, target.loc, target.sec, 'نقل تلقائي إلى الفرع المحدد');
+      const tr = await transferBetween([row.awb], aLoc, aSec, target.loc, target.sec, '');
       result.actions.push('تحويل ' + tr.number);
       ctx.log(row.awb, 'تحويل: ' + tt.location + ' / ' + tt.section + ' ← ' + locName(init, target.loc) + ' / ' + secName(init, target.sec) + ' (' + tr.number + ')');
       recordMisroute({
@@ -911,7 +911,7 @@
       getDraft: function () { return draft; },
       ensureDraft: async function () {
         if (draft) return draft;
-        const h = await createDraft(from, to, 'مانيفست تلقائي');
+        const h = await createDraft(from, to, '');
         draft = { id: h.id, number: h.number, created: true };
         log('—', 'إنشاء مانيفست جديد ' + h.number);
         return draft;
