@@ -222,11 +222,36 @@
     return { bill: r.bill || null, rows: rows, row: row };
   }
 
+  function parseAnyDate(v) {
+    if (!v) return null;
+    if (v instanceof Date) return isNaN(v.getTime()) ? null : v;
+    const str = String(v).trim();
+    const mNet = /^\/Date\((-?\d+)([+-]\d{4})?\)\/$/.exec(str);
+    if (mNet) {
+      const dNet = new Date(parseInt(mNet[1], 10));
+      return isNaN(dNet.getTime()) ? null : dNet;
+    }
+    // صيغة النظام المحلية dd-MM-yyyy (كما في صفحة POD) — لا نتركها لاجتهاد JS الذي يقرأها شهر-يوم.
+    const m = /^(\d{1,2})[-/](\d{1,2})[-/](\d{4})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?/i.exec(str);
+    if (m) {
+      let hh = m[4] ? parseInt(m[4], 10) : 0;
+      const ap = m[7] ? m[7].toUpperCase() : null;
+      if (ap === 'PM' && hh < 12) hh += 12;
+      if (ap === 'AM' && hh === 12) hh = 0;
+      const d = new Date(
+        parseInt(m[3], 10), parseInt(m[2], 10) - 1, parseInt(m[1], 10),
+        hh, m[5] ? parseInt(m[5], 10) : 0, m[6] ? parseInt(m[6], 10) : 0
+      );
+      return isNaN(d.getTime()) ? null : d;
+    }
+    const d2 = new Date(str);
+    return isNaN(d2.getTime()) ? null : d2;
+  }
+
   function toLocalInput(v) {
     if (!v) return '';
-    const m = /^\/Date\((-?\d+)/.exec(String(v));
-    const d = m ? new Date(Number(m[1])) : new Date(v);
-    if (isNaN(d.getTime())) return '';
+    const d = parseAnyDate(v);
+    if (!d) return '';
     const p = function (n) { return String(n).padStart(2, '0'); };
     return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) +
       'T' + p(d.getHours()) + ':' + p(d.getMinutes());
@@ -270,7 +295,7 @@
   function computePodDate(billDateStr, holidays) {
     const now = new Date();
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const bd = billDateStr ? new Date(billDateStr) : null;
+    const bd = billDateStr ? parseAnyDate(billDateStr) : null;
     let target;
     if (!bd || isNaN(bd.getTime())) {
       target = new Date(today);
@@ -290,13 +315,19 @@
     return target;
   }
 
-  function podRecDateTime(podResult, row) {
-    const billDate = podResult && podResult.bill ? podResult.bill.BillDate : null;
-    const d = computePodDate(billDate, getHolidays());
+  function podTimePart(row) {
     const existing = toLocalInput(row.Rec_DateTime);
-    const timePart = existing && existing.length >= 16 ? existing.slice(11, 16) : '09:00';
+    return existing && existing.length >= 16 ? existing.slice(11, 16) : '09:00';
+  }
+
+  function fmtPodDateTime(d, timePart) {
     const p = function (n) { return String(n).padStart(2, '0'); };
     return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + timePart;
+  }
+
+  function podRecDateTime(podResult, row) {
+    const billDate = podResult && podResult.bill ? podResult.bill.BillDate : null;
+    return fmtPodDateTime(computePodDate(billDate, getHolidays()), podTimePart(row));
   }
 
   let _personalRelationId = null;
@@ -332,7 +363,23 @@
     try {
       await updatePodStatus(p, TARGET_STATUS, personalId, podRecDateTime(pod, p));
     } catch (e) {
-      throw new Error('فشل تغيير الحالة في POD: ' + e.message);
+      // السيرفر بيرفض التاريخ خارج نطاق مسموح لكل شحنة؟ جرّب تاني بتاريخ داخل النطاق من رسالته نفسها.
+      const wm = /(\d{4}-\d{2}-\d{2})\s*و\s*(\d{4}-\d{2}-\d{2})/.exec(e.message || '');
+      if (!wm) throw new Error('فشل تغيير الحالة في POD: ' + e.message);
+      const startD = parseAnyDate(wm[1]);
+      const endD = parseAnyDate(wm[2]);
+      if (!startD || !endD) throw new Error('فشل تغيير الحالة في POD: ' + e.message);
+      const hols = getHolidays();
+      while ((endD.getDay() === 5 || isHolidayDate(endD, hols)) && endD > startD) {
+        endD.setDate(endD.getDate() - 1);
+      }
+      const retryDate = fmtPodDateTime(endD, podTimePart(p));
+      try {
+        await updatePodStatus(p, TARGET_STATUS, personalId, retryDate);
+      } catch (e2) {
+        throw new Error('فشل تغيير الحالة في POD: ' + e2.message);
+      }
+      ctx.log(awb, 'تم ضبط تاريخ الاستلام داخل النطاق المسموح (' + retryDate.slice(0, 10) + ')');
     }
     // تأكد فعلي: أعد قراءة الحالة وتأكد أنها تغيرت قبل أي تحويل/منافيست.
     const check = await podSearch(awb);
