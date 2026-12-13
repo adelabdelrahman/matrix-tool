@@ -321,9 +321,14 @@
     const pod = await podSearch(awb);
     const p = pod.row;
     if (!p || !CHANGE_TO_28.has(Number(p.StatusID))) return;
-    if (!p.Editable) throw new Error('الحالة ' + p.StatusID + ' مقفلة في POD');
+    // نحاول التغيير دائمًا (حتى لو الصف مقفول في القايمة): السيرفر هو الحكم،
+    // ورسالته الحقيقية عند الرفض تظهر في السجل بدل منع مسبق من الأداة.
     const personalId = await getPersonalRelationId();
-    await updatePodStatus(p, TARGET_STATUS, personalId, podRecDateTime(pod, p));
+    try {
+      await updatePodStatus(p, TARGET_STATUS, personalId, podRecDateTime(pod, p));
+    } catch (e) {
+      throw new Error('فشل تغيير الحالة في POD: ' + e.message);
+    }
     result.actions.push('تغيير الحالة ' + p.StatusID + ' ← ' + TARGET_STATUS);
     ctx.log(awb, 'تغيير الحالة ' + p.StatusID + ' (' + (p.StatusName || '') + ') ← ' + TARGET_STATUS + ' (Relation: Personal)');
   }
@@ -572,14 +577,10 @@
     }
 
     if (podInfo && podInfo.change) {
-      if (!podInfo.editable) {
-        row.blocked = row.blocked || 'الحالة ' + podInfo.statusId + ' مقفلة في POD — يجب فتحها يدويًا';
-      } else {
-        row.steps.push({
-          op: 'pod',
-          label: 'تغيير الحالة ' + podInfo.statusId + ' ← ' + TARGET_STATUS,
-        });
-      }
+      row.steps.push({
+        op: 'pod',
+        label: 'تغيير الحالة ' + podInfo.statusId + ' ← ' + TARGET_STATUS,
+      });
     }
 
     const others = findOtherDrafts(t, targetDraftId);
@@ -973,14 +974,10 @@
 
   function finishReceivePod(row, podInfo) {
     if (podInfo && podInfo.change) {
-      if (!podInfo.editable) {
-        row.blocked = row.blocked || ('الحالة ' + podInfo.statusId + ' مقفلة في POD — يجب فتحها يدويًا');
-      } else {
-        row.steps.push({
-          op: 'pod',
-          label: 'تغيير الحالة ' + podInfo.statusId + ' ← ' + TARGET_STATUS,
-        });
-      }
+      row.steps.push({
+        op: 'pod',
+        label: 'تغيير الحالة ' + podInfo.statusId + ' ← ' + TARGET_STATUS,
+      });
     }
     return row;
   }
