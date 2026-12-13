@@ -317,10 +317,15 @@
   }
 
   // تغيير حالة POD قبل أي تحويل (نفس تسلسل العمل اليدوي: الحالة ثم المنافيست/التحويل).
-  async function applyPodFix(awb, ctx, result) {
+  async function applyPodFix(awb, ctx, result, rowPod) {
     const pod = await podSearch(awb);
     const p = pod.row;
-    if (!p || !CHANGE_TO_28.has(Number(p.StatusID))) return;
+    if (!p || !CHANGE_TO_28.has(Number(p.StatusID))) {
+      if (!p && rowPod && rowPod.change) {
+        throw new Error('فشل تغيير الحالة في POD: لم يتم العثور على سجل POD قابل للتعديل');
+      }
+      return;
+    }
     // نحاول التغيير دائمًا (حتى لو الصف مقفول في القايمة): السيرفر هو الحكم،
     // ورسالته الحقيقية عند الرفض تظهر في السجل بدل منع مسبق من الأداة.
     const personalId = await getPersonalRelationId();
@@ -328,6 +333,12 @@
       await updatePodStatus(p, TARGET_STATUS, personalId, podRecDateTime(pod, p));
     } catch (e) {
       throw new Error('فشل تغيير الحالة في POD: ' + e.message);
+    }
+    // تأكد فعلي: أعد قراءة الحالة وتأكد أنها تغيرت قبل أي تحويل/منافيست.
+    const check = await podSearch(awb);
+    const nowStatus = check.row ? Number(check.row.StatusID) : null;
+    if (nowStatus !== TARGET_STATUS) {
+      throw new Error('فشل تغيير الحالة في POD: السيرفر قبل الطلب لكن الحالة لم تتغير (الحالية #' + (nowStatus == null ? '—' : nowStatus) + ')');
     }
     result.actions.push('تغيير الحالة ' + p.StatusID + ' ← ' + TARGET_STATUS);
     ctx.log(awb, 'تغيير الحالة ' + p.StatusID + ' (' + (p.StatusName || '') + ') ← ' + TARGET_STATUS + ' (Relation: Personal)');
@@ -805,7 +816,7 @@
 
       // تغيير الحالة أولًا (نفس تسلسل العمل اليدوي): بدونه يرفض النظام التحويل لحالات مثل #5.
       try {
-        await applyPodFix(row.awb, ctx, result);
+        await applyPodFix(row.awb, ctx, result, row.pod);
       } catch (e) {
         if (/POD/.test(e.message)) throw e;
         ctx.log(row.awb, 'تنبيه POD: ' + e.message, 'warn');
@@ -1160,7 +1171,7 @@
       let t = await track(row.awb);
 
       try {
-        await applyPodFix(row.awb, ctx, result);
+        await applyPodFix(row.awb, ctx, result, row.pod);
       } catch (e) {
         if (/POD/.test(e.message)) throw e;
         ctx.log(row.awb, 'تنبيه POD: ' + e.message, 'warn');
@@ -1799,7 +1810,7 @@
     dot.className = 'dot' + (ok ? '' : ' bad');
     const md = $('mfy-miniDot');
     if (md) md.className = 'mfy-mini-dot' + (ok ? '' : ' bad');
-    $('mfy-user').textContent = text;
+    $('mfy-user').textContent = text + ' · Worker v1.2.0';
     $('mfy-user').title = text;
   }
 
@@ -3174,7 +3185,7 @@
   }
 
   window.__MAT_MANIFEST_WORKER__ = {
-    version: '1.1.0',
+    version: '1.2.0',
     name: MODULE_NAME,
     permissionField: PERMISSION_FIELD,
     hasPermission: function () { return permState.loaded && permState.allowed; },
