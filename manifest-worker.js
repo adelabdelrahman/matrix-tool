@@ -232,17 +232,104 @@
       'T' + p(d.getHours()) + ':' + p(d.getMinutes());
   }
 
-  async function updatePodStatus(row, statusId) {
+  async function updatePodStatus(row, statusId, personalId, recDateTime) {
     return podApi('updateStatus', {
       ID: row.ID,
       StatusID: String(statusId),
       Rec_Name: row.Rec_Name || '',
-      Rec_RelationID: row.Rec_RelationID || '',
+      Rec_RelationID: personalId != null && personalId !== '' ? String(personalId) : (row.Rec_RelationID || ''),
       Receiver_IDNo: row.Receiver_IDNo || '',
       Rec_Department: row.Rec_Department || '',
       Rec_Phone: row.Rec_Phone || '',
-      Rec_DateTime: toLocalInput(row.Rec_DateTime),
+      Rec_DateTime: recDateTime || toLocalInput(row.Rec_DateTime),
     });
+  }
+
+  // نفس منطق تاريخ المات-تول: من BillDate (+14 يوم لوضع POD، صفر لو نفس اليوم)،
+  // ثم التراجع للوراء متخطيًا الجمعة والإجازات من صفحة الأدمن (holidays).
+  function getHolidays() {
+    try {
+      if (window.adelServerConfig && Array.isArray(window.adelServerConfig.hols)) {
+        return window.adelServerConfig.hols;
+      }
+    } catch (e) {}
+    return (permState && permState.holidays) || [];
+  }
+
+  function isHolidayDate(d, hols) {
+    if (!hols || !hols.length) return false;
+    const dd = d.getDate(), mm = d.getMonth() + 1, yy = d.getFullYear();
+    const s1 = dd + '/' + mm;
+    const s2 = (dd < 10 ? '0' + dd : dd) + '/' + (mm < 10 ? '0' + mm : mm);
+    return hols.some(function (h) {
+      const x = String(h).trim();
+      return x === s1 || x === s2 || x === s1 + '/' + yy || x === s2 + '/' + yy;
+    });
+  }
+
+  function computePodDate(billDateStr, holidays) {
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const bd = billDateStr ? new Date(billDateStr) : null;
+    let target;
+    if (!bd || isNaN(bd.getTime())) {
+      target = new Date(today);
+    } else {
+      const isSameDay = bd.getFullYear() === today.getFullYear() &&
+        bd.getMonth() === today.getMonth() && bd.getDate() === today.getDate();
+      target = new Date(bd.getFullYear(), bd.getMonth(), bd.getDate());
+      target.setDate(target.getDate() + (isSameDay ? 0 : 14));
+      if (!isSameDay && target >= today) {
+        target = new Date(today);
+        target.setDate(target.getDate() - 1);
+      }
+    }
+    while (target.getDay() === 5 || isHolidayDate(target, holidays)) {
+      target.setDate(target.getDate() - 1);
+    }
+    return target;
+  }
+
+  function podRecDateTime(podResult, row) {
+    const billDate = podResult && podResult.bill ? podResult.bill.BillDate : null;
+    const d = computePodDate(billDate, getHolidays());
+    const existing = toLocalInput(row.Rec_DateTime);
+    const timePart = existing && existing.length >= 16 ? existing.slice(11, 16) : '09:00';
+    const p = function (n) { return String(n).padStart(2, '0'); };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + timePart;
+  }
+
+  let _personalRelationId = null;
+  let _personalRelationTried = false;
+  async function getPersonalRelationId() {
+    if (_personalRelationTried) return _personalRelationId;
+    _personalRelationTried = true;
+    try {
+      const r = await podApi('relations');
+      const rels = r.relations || (r.data && r.data.relations) || [];
+      const found = rels.find(function (x) {
+        const n = String(x.Rec_RelationName || '');
+        return /personal/i.test(n) || n.indexOf('شخصي') >= 0;
+      });
+      if (found) _personalRelationId = String(found.Rec_RelationID);
+    } catch (e) {}
+    return _personalRelationId;
+  }
+
+  // تغيير حالة POD قبل أي تحويل (نفس تسلسل العمل اليدوي: الحالة ثم المنافيست/التحويل).
+  async function applyPodFix(awb, ctx, result) {
+    const pod = await podSearch(awb);
+    const p = pod.row;
+    if (!p || !CHANGE_TO_28.has(Number(p.StatusID))) return;
+    if (!p.Editable) throw new Error('الحالة ' + p.StatusID + ' مقفلة في POD');
+    const personalId = await getPersonalRelationId();
+    await updatePodStatus(p, TARGET_STATUS, personalId, podRecDateTime(pod, p));
+    result.actions.push('تغيير الحالة ' + p.StatusID + ' ← ' + TARGET_STATUS);
+    ctx.log(awb, 'تغيير الحالة ' + p.StatusID + ' (' + (p.StatusName || '') + ') ← ' + TARGET_STATUS + ' (Relation: Personal)');
+  }
+
+  async function stockIntake(awb, sectionId) {
+    return mf('intake', { sectionId: String(sectionId), awbs: String(awb) });
   }
 
   async function receive(manifestId, awb) {
@@ -532,37 +619,76 @@
     const aSec = secIdByName(init, tt.section);
 
     if (aLoc == null && aSec == null) {
-      if (!resolveOk) {
-        throw new Error('الشحنة بدون فرع مسند ولا توجد صلاحية Take in here لإدخالها هنا');
+      let firstErr = null;
+      if (resolveOk) {
+        try {
+          await takeInHere(row.awb, target.sec);
+          result.actions.push('Take in here');
+          ctx.log(row.awb, 'أُدخلت هنا (Take in here) — كانت بدون فرع مسند ← ' + secName(init, target.sec));
+          tt = await track(row.awb);
+          if (atTarget(tt)) {
+            recordMisroute({
+              awb: row.awb, foundLoc: origLoc0, foundSec: origSec0, manifest: '',
+              action: 'Take in here', toLoc: locName(init, target.loc), toSec: secName(init, target.sec),
+            });
+            return tt;
+          }
+          const a2Loc = locIdByName(init, tt.location);
+          const a2Sec = secIdByName(init, tt.section);
+          if (a2Loc == null || a2Sec == null) {
+            throw new Error('تم تنفيذ Take in here لكن الموقع بعدها غير معروف: ' + tt.location);
+          }
+          const trx = await transferBetween([row.awb], a2Loc, a2Sec, target.loc, target.sec, 'نقل تلقائي إلى الفرع المحدد');
+          result.actions.push('تحويل ' + trx.number);
+          ctx.log(row.awb, 'تحويل: ' + tt.location + ' / ' + tt.section + ' ← ' + locName(init, target.loc) + ' / ' + secName(init, target.sec) + ' (' + trx.number + ')');
+          recordMisroute({
+            awb: row.awb, foundLoc: origLoc0, foundSec: origSec0, manifest: '',
+            action: 'تحويل بين الفروع (' + trx.number + ')', toLoc: locName(init, target.loc), toSec: secName(init, target.sec),
+          });
+          return await track(row.awb);
+        } catch (e) {
+          firstErr = e;
+          ctx.log(row.awb, 'تنبيه Take in here: ' + e.message, 'warn');
+        }
       }
+      // Stock intake: الحل عندما لا تكون الشحنة في ترانزيت على أي مانيفست
       try {
-        await takeInHere(row.awb, target.sec);
-        result.actions.push('Take in here');
-        ctx.log(row.awb, 'أُدخلت هنا (Take in here) — كانت بدون فرع مسند ← ' + secName(init, target.sec));
+        const ir = await stockIntake(row.awb, target.sec);
+        const added = (ir && ir.added) || [];
+        if (!added.length) {
+          const m = (ir && ir.errors && ir.errors[0] && ir.errors[0].message) || 'رفض النظام Stock intake';
+          throw new Error(m);
+        }
+        result.actions.push('Stock intake');
+        ctx.log(row.awb, 'أُدخلت للمخزن هنا (Stock intake) ← ' + secName(init, target.sec));
         tt = await track(row.awb);
         if (atTarget(tt)) {
           recordMisroute({
             awb: row.awb, foundLoc: origLoc0, foundSec: origSec0, manifest: '',
-            action: 'Take in here', toLoc: locName(init, target.loc), toSec: secName(init, target.sec),
+            action: 'Stock intake', toLoc: locName(init, target.loc), toSec: secName(init, target.sec),
           });
           return tt;
         }
-        const a2Loc = locIdByName(init, tt.location);
-        const a2Sec = secIdByName(init, tt.section);
-        if (a2Loc == null || a2Sec == null) {
-          throw new Error('تم تنفيذ Take in here لكن الموقع بعدها غير معروف: ' + tt.location);
+        const a3Loc = locIdByName(init, tt.location);
+        const a3Sec = secIdByName(init, tt.section);
+        if (a3Loc == null || a3Sec == null) {
+          throw new Error('Stock intake تم لكن الموقع بعدها غير معروف: ' + tt.location);
         }
-        const trx = await transferBetween([row.awb], a2Loc, a2Sec, target.loc, target.sec, 'نقل تلقائي إلى الفرع المحدد');
-        result.actions.push('تحويل ' + trx.number);
-        ctx.log(row.awb, 'تحويل: ' + tt.location + ' / ' + tt.section + ' ← ' + locName(init, target.loc) + ' / ' + secName(init, target.sec) + ' (' + trx.number + ')');
+        const tr3 = await transferBetween([row.awb], a3Loc, a3Sec, target.loc, target.sec, 'نقل تلقائي إلى الفرع المحدد');
+        result.actions.push('تحويل ' + tr3.number);
+        ctx.log(row.awb, 'تحويل: ' + tt.location + ' / ' + tt.section + ' ← ' + locName(init, target.loc) + ' / ' + secName(init, target.sec) + ' (' + tr3.number + ')');
         recordMisroute({
           awb: row.awb, foundLoc: origLoc0, foundSec: origSec0, manifest: '',
-          action: 'تحويل بين الفروع (' + trx.number + ')', toLoc: locName(init, target.loc), toSec: secName(init, target.sec),
+          action: 'Stock intake + تحويل (' + tr3.number + ')', toLoc: locName(init, target.loc), toSec: secName(init, target.sec),
         });
         return await track(row.awb);
       } catch (e) {
-        ctx.log(row.awb, 'تنبيه Take in here: ' + e.message, 'warn');
-        throw new Error('تعذّر إدخال الشحنة بدون فرع مسند: ' + e.message);
+        ctx.log(row.awb, 'تنبيه Stock intake: ' + e.message, 'warn');
+        throw new Error(
+          'تعذّر إدخال الشحنة بدون فرع مسند' +
+          (firstErr ? ' (Take in here: ' + firstErr.message + ')' : '') +
+          ' (Stock intake: ' + e.message + ')'
+        );
       }
     }
 
@@ -676,6 +802,14 @@
         ctx.log(row.awb, 'إضافة مباشرة دون تحقق من الفرع (حالة ثابتة)');
       }
 
+      // تغيير الحالة أولًا (نفس تسلسل العمل اليدوي): بدونه يرفض النظام التحويل لحالات مثل #5.
+      try {
+        await applyPodFix(row.awb, ctx, result);
+      } catch (e) {
+        if (/POD/.test(e.message)) throw e;
+        ctx.log(row.awb, 'تنبيه POD: ' + e.message, 'warn');
+      }
+
       const transit = findTransit(t);
       if (transit) {
         if (transit.manifest.toLoc === from.loc) {
@@ -707,20 +841,6 @@
         if (!atFrom(t)) {
           throw new Error('الشحنة ليست بعدُ في الفرع/القسم المحدد (الحالي: ' + t.location + ' / ' + t.section + ')');
         }
-      }
-
-      try {
-        const pod = await podSearch(row.awb);
-        const p = pod.row;
-        if (p && CHANGE_TO_28.has(Number(p.StatusID))) {
-          if (!p.Editable) throw new Error('الحالة ' + p.StatusID + ' مقفلة في POD');
-          await updatePodStatus(p, TARGET_STATUS);
-          result.actions.push('تغيير الحالة ' + p.StatusID + ' ← ' + TARGET_STATUS);
-          ctx.log(row.awb, 'تغيير الحالة ' + p.StatusID + ' (' + (p.StatusName || '') + ') ← ' + TARGET_STATUS);
-        }
-      } catch (e) {
-        if (/POD/.test(e.message)) throw e;
-        ctx.log(row.awb, 'تنبيه POD: ' + e.message, 'warn');
       }
 
       t = await track(row.awb);
@@ -851,6 +971,20 @@
   // صحيحة التوجيه تُستلم، والخاطئة تُحوَّل من مكانها إلى المحدد ثم تُستلم،
   // وتُسجَّل كل تصحيحات الفروع في سجل التصحيحات.
 
+  function finishReceivePod(row, podInfo) {
+    if (podInfo && podInfo.change) {
+      if (!podInfo.editable) {
+        row.blocked = row.blocked || ('الحالة ' + podInfo.statusId + ' مقفلة في POD — يجب فتحها يدويًا');
+      } else {
+        row.steps.push({
+          op: 'pod',
+          label: 'تغيير الحالة ' + podInfo.statusId + ' ← ' + TARGET_STATUS,
+        });
+      }
+    }
+    return row;
+  }
+
   async function planRowReceive(awb, to, init) {
     const row = {
       awb: awb,
@@ -868,7 +1002,7 @@
       t = await track(awb);
     } catch (e) {
       row.blocked = 'تعذّر قراءة الشحنة: ' + e.message;
-      return row;
+      return finishReceivePod(row, podInfo);
     }
 
     row.location = t.location || '—';
@@ -923,7 +1057,7 @@
       } else {
         row.blocked = 'في الطريق إلى ' + transit.manifest.to + ' (' + transit.manifest.number + ') — ولا توجد صلاحية Take in here لإدخالها هنا';
       }
-      return row;
+      return finishReceivePod(row, podInfo);
     }
 
     const aLoc = locIdByName(init, t.location);
@@ -948,18 +1082,27 @@
           });
         }
       } else {
-        row.blocked = 'بدون فرع مسند ولا توجد صلاحية Take in here لإدخالها هنا';
+        row.steps.push({
+          op: 'intake',
+          label: 'Stock intake — إدخال للمخزن هنا في ' + secName(init, to.sec),
+        });
+        if (ownLoc !== to.loc) {
+          row.steps.push({
+            op: 'transfer',
+            label: 'تحويل: ' + locName(init, ownLoc) + ' ← ' + locName(init, to.loc),
+          });
+        }
       }
-      return row;
+      return finishReceivePod(row, podInfo);
     }
 
     if (aLoc == null) {
       row.blocked = 'فرع غير معروف لدى النظام: ' + t.location;
-      return row;
+      return finishReceivePod(row, podInfo);
     }
     if (aSec == null) {
       row.blocked = 'قسم غير معروف: ' + t.section;
-      return row;
+      return finishReceivePod(row, podInfo);
     }
 
     if (aLoc === to.loc && aSec === to.sec) {
@@ -990,7 +1133,7 @@
       });
     }
 
-    return row;
+    return finishReceivePod(row, podInfo);
   }
 
   async function executeReceiveOne(row, to, init, ctx) {
@@ -1018,6 +1161,14 @@
       if (row.blocked) throw new Error(row.blocked);
 
       let t = await track(row.awb);
+
+      try {
+        await applyPodFix(row.awb, ctx, result);
+      } catch (e) {
+        if (/POD/.test(e.message)) throw e;
+        ctx.log(row.awb, 'تنبيه POD: ' + e.message, 'warn');
+      }
+
       const transit = findTransit(t);
       if (transit) {
         if (transit.manifest.toLoc === to.loc) {
@@ -2056,7 +2207,7 @@
   function stepClass(op) {
     if (op === 'pod') return 'mfy-step pod';
     if (op === 'move') return 'mfy-step move';
-    if (op === 'redirect' || op === 'transfer') return 'mfy-step fix';
+    if (op === 'redirect' || op === 'transfer' || op === 'intake') return 'mfy-step fix';
     return 'mfy-step';
   }
 
@@ -2079,7 +2230,7 @@
   function podCell(p, receiveMode) {
     if (!p) return '<span class="mfy-muted">—</span>';
     if (p.error) return '<span class="mfy-muted">—</span>';
-    const change = !receiveMode && CHANGE_TO_28.has(Number(p.statusId));
+    const change = CHANGE_TO_28.has(Number(p.statusId));
     const fixedLabel = receiveMode
       ? (LEAVE_STATUSES.has(Number(p.statusId)) ? 'ثابتة' : 'بدون تغيير')
       : 'ثابتة';
@@ -2925,6 +3076,7 @@
       var data = await res.json();
       permState.loaded = true;
       permState.allowed = mwHasPermission(data || {});
+      permState.holidays = data && Array.isArray(data.holidays) ? data.holidays : (permState.holidays || []);
     } catch (e) {
       permState.loaded = false;
       permState.allowed = false;
