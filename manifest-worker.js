@@ -32,6 +32,7 @@
   const LS_LAST = 'matmw_last_v1';
   const LS_GEOM = 'matmw_geom_v2';
   const LS_MISROUTES = 'matmw_misroutes_v1';
+  const LS_SMART = 'matmw_smart_v1';
 
   /* ============================== تخزين ================================ */
 
@@ -1649,6 +1650,25 @@
   .mw-mini-expand { color: #0f766e; font-size: 13px; }
   .mw-mini-close { color: #94a3b8; font-size: 12px; padding: 2px 4px; border-radius: 6px; }
   .mw-mini-close:hover { color: #b91c1c; background: #fee2e2; }
+  .mfy-smart-panel {
+    position: fixed; right: 18px; top: 76px; z-index: 2147483001; pointer-events: auto;
+    width: min(920px, calc(100vw - 24px)); height: auto; max-height: calc(100vh - 94px);
+    display: none; flex-direction: column; overflow: hidden;
+    background: linear-gradient(170deg, #ffffff 0%, #f3f8f6 100%);
+    border: 1px solid #d7e5e0; border-radius: 16px;
+    box-shadow: 0 30px 70px -25px rgba(15,23,42,.35), 0 0 0 1px rgba(13,148,136,.05);
+    direction: rtl; font-family: "Segoe UI", Tahoma, Arial, sans-serif; color: #0f172a; font-size: 14px;
+  }
+  .mfy-smart-panel.show { display: flex; animation: mwIn .18s ease-out; }
+  .mfy-smart-panel .mfy-body { flex: 1; min-height: 0; }
+  .mw-radar-days { width: 52px; padding: 5px 6px; border: 1.5px solid #c9d8dd; border-radius: 8px; text-align: center; font-weight: 800; font-family: inherit; }
+  .mw-radar-filters { display: flex; gap: 6px; flex-wrap: wrap; margin: 2px 0 10px; }
+  .mw-radar-filters[hidden] { display: none; }
+  .mfy-radar-filter { cursor: pointer; transition: background .15s ease, color .15s ease; }
+  .mfy-radar-filter.active { background: #0f766e; color: #fff; border-color: #0f766e; }
+  .mw-radar-stuck td { background: #fef2f2 !important; }
+  .mw-radar-stuck td:first-child { border-right: 3px solid #dc2626; }
+  .mw-radar-done td { opacity: .78; }
   .mw-confirm-overlay {
     position: fixed; inset: 0; z-index: 2147483001; pointer-events: auto;
     background: rgba(15,23,42,.48); backdrop-filter: blur(3px);
@@ -1703,6 +1723,7 @@
       <div class="mfy-body">
         <div class="mfy-tabs">
           <button class="mfy-tab active" data-tab="run">تشغيل</button>
+          <button class="mfy-tab" data-tab="radar">الرادار</button>
           <button class="mfy-tab" data-tab="fix">تصحيحات الفروع</button>
           <button class="mfy-tab" data-tab="log">السجل</button>
         </div>
@@ -1881,6 +1902,49 @@
       <span class="mw-mini-expand">⤢</span>
       <span class="mw-mini-close" id="mfy-miniClose" title="إغلاق">✕</span>
     </button>
+
+    <div class="mfy-smart-panel" id="mfy-smartPanel">
+      <div class="mfy-head" id="mfy-smartHead">
+        <div class="t">
+          <span class="dot" id="mfy-smartDot"></span>
+          <div>
+            <b id="mfy-smartTitle">Smart Search</b>
+            <small id="mfy-smartUser">رادار الشحنات العالقة والمفقودة</small>
+          </div>
+        </div>
+        <div class="btns">
+          <button id="mfy-smartClose" title="إغلاق">✕</button>
+        </div>
+      </div>
+      <div class="mfy-body">
+        <div class="mfy-lbl">
+          <span>أرقام الشحنات للفحص</span>
+          <span class="side"><span class="mfy-muted" id="mfy-smartCount">0 شحنة</span></span>
+        </div>
+        <textarea class="mfy-ta" id="mfy-smartAwbs" placeholder="الصق أرقام الشحنات (من الإكسل أو الإيميل)…"></textarea>
+        <div class="mfy-actions">
+          <button class="mfy-btn primary" id="mfy-smartRun">فحص الشحنات</button>
+          <label class="mfy-hint">عالقة لو مرت <input class="mw-radar-days" id="mfy-smartDays" type="number" min="1" max="90" value="3"> أيام بدون حركة</label>
+          <button class="mfy-btn ghost sm" id="mfy-smartXlsx" disabled>تنزيل Excel</button>
+          <span class="mfy-hint" id="mfy-smartHint"></span>
+        </div>
+        <div class="mw-radar-filters" id="mfy-smartFilters" hidden>
+          <button class="mfy-pill mfy-radar-filter active" data-f="all" type="button">الكل</button>
+          <button class="mfy-pill mfy-radar-filter" data-f="stuck" type="button">عالقة</button>
+          <button class="mfy-pill mfy-radar-filter" data-f="appt" type="button">عليها ميعاد</button>
+          <button class="mfy-pill mfy-radar-filter" data-f="transit" type="button">في الطريق</button>
+          <button class="mfy-pill mfy-radar-filter" data-f="done" type="button">مسلّمة</button>
+        </div>
+        <div class="mfy-sum" id="mfy-smartSum"></div>
+        <div class="mfy-tablewrap">
+          <table class="mfy-table" style="min-width:780px">
+            <thead><tr><th>الشحنة</th><th>الحالة</th><th>الموقف الحالي</th><th>آخر حركة</th><th>منذ</th><th>نوع الإصدار</th><th>ميعاد</th><th>التصنيف</th></tr></thead>
+            <tbody id="mfy-smartBody"><tr><td colspan="8" style="text-align:center" class="mfy-muted">الصق الأرقام ودوس «فحص الشحنات»</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="mfy-resize" id="mfy-smartResize" title="اسحب لتغيير الحجم">⤡</div>
+    </div>
 
     <div class="mw-confirm-overlay" id="mfy-confirmOverlay" hidden>
       <div class="mw-confirm-box" role="alertdialog" aria-modal="true" aria-labelledby="mfy-confirmTitle">
@@ -2766,6 +2830,339 @@
     return isNaN(d.getTime()) ? '' : d.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
   }
 
+  /* ------------------------- Smart Search (رادار العالق) ------------------------- */
+
+  let smartState = { results: [], filter: 'all', busy: false, threshold: 3 };
+
+  async function analyzeSmartAwb(awb, thresholdDays) {
+    const t = await track(awb);
+    let pod = { bill: null, rows: [] };
+    try { pod = await podSearch(awb); } catch (e) {}
+    const meta = extractShipmentMeta(pod.bill);
+
+    let lastDate = null;
+    (pod.rows || []).forEach(function (r) {
+      const d = parseAnyDate(r.Rec_DateTime) || parseAnyDate(r.DRS_Date);
+      if (d && (!lastDate || d > lastDate)) lastDate = d;
+    });
+    let lastKind = lastDate ? 'آخر POD' : '';
+    if (!lastDate && pod.bill && pod.bill.BillDate) {
+      lastDate = parseAnyDate(pod.bill.BillDate);
+      lastKind = lastDate ? 'إنشاء الشحنة' : '';
+    }
+    let days = null;
+    if (lastDate) {
+      const today0 = new Date();
+      today0.setHours(0, 0, 0, 0);
+      const last0 = new Date(lastDate.getFullYear(), lastDate.getMonth(), lastDate.getDate());
+      days = Math.round((today0 - last0) / 86400000);
+    }
+
+    const sidMatch = /^#(\d+)/.exec(t.status || '');
+    const sid = sidMatch ? Number(sidMatch[1]) : null;
+    const transit = findTransit(t);
+    const openM = openLines(t).map(function (m) {
+      return m.manifest.number + ' ← ' + (m.manifest.to || '');
+    }).join(' · ');
+
+    let cat = 'ok';
+    let catLabel = 'طبيعية';
+    if (sid != null && [6, 84, 85].indexOf(sid) >= 0) { cat = 'done'; catLabel = 'مسلّمة/مكتملة'; }
+    else if (transit) { cat = 'transit'; catLabel = 'في الطريق'; }
+    else if (days != null && days >= thresholdDays) { cat = 'stuck'; catLabel = 'عالقة'; }
+    else if (days == null) { cat = 'unknown'; catLabel = 'بدون بيانات حركة'; }
+
+    return {
+      awb: awb,
+      status: t.status || '',
+      location: t.location || '',
+      section: t.section || '',
+      issuer: meta.issuer,
+      appointment: meta.appointment,
+      lastDateStr: lastDate ? fmtPodDateTime(lastDate, '09:00').slice(0, 10) : '',
+      lastKind: lastKind,
+      days: days,
+      cat: cat,
+      catLabel: catLabel,
+      manifests: openM,
+    };
+  }
+
+  function smartRowHtml(r) {
+    if (r.pending) {
+      return '<tr class="mw-live-pending"><td class="awb">' + escapeHtml(r.awb) + '</td>' +
+        '<td colspan="7"><span class="mw-spin"></span> <span class="mfy-muted">جارٍ الفحص…</span></td></tr>';
+    }
+    if (r.error) {
+      return '<tr><td class="awb">' + escapeHtml(r.awb) + '</td>' +
+        '<td colspan="6"><span class="mfy-pill bad">خطأ</span> ' + escapeHtml(r.error) + '</td>' +
+        '<td><span class="mfy-pill bad">خطأ</span></td></tr>';
+    }
+    const daysTxt = r.days == null ? '—' : (r.days === 0 ? 'اليوم' : (r.days === 1 ? 'أمس' : 'منذ ' + r.days + ' يوم'));
+    const lastTxt = r.lastDateStr ? (r.lastDateStr + ' (' + r.lastKind + ')') : '—';
+    const pillCls = r.cat === 'stuck' ? 'bad' : (r.cat === 'done' ? 'ok' : (r.cat === 'transit' ? 'warn' : ''));
+    return '<tr class="mw-radar-' + r.cat + (r.appointment ? ' mw-row-appt' : '') + '">' +
+      '<td class="awb">' + escapeHtml(r.awb) + '</td>' +
+      '<td>' + escapeHtml(r.status) + '</td>' +
+      '<td>' + escapeHtml(r.location) + ' / ' + escapeHtml(r.section) +
+        (r.manifests ? '<div class="mfy-sub">' + escapeHtml(r.manifests) + '</div>' : '') + '</td>' +
+      '<td>' + escapeHtml(lastTxt) + '</td>' +
+      '<td>' + escapeHtml(daysTxt) + '</td>' +
+      '<td>' + escapeHtml(r.issuer || '—') + '</td>' +
+      '<td>' + (r.appointment ? '<span class="mfy-appt">' + escapeHtml(r.appointment) + '</span>' : '—') + '</td>' +
+      '<td><span class="mfy-pill ' + pillCls + '">' + escapeHtml(r.catLabel) + '</span></td></tr>';
+  }
+
+  function renderSmartRows() {
+    const bodyEl = $('mfy-smartBody');
+    if (!bodyEl) return;
+    const sumEl = $('mfy-smartSum');
+    const filtEl = $('mfy-smartFilters');
+    const xlsxBtn = $('mfy-smartXlsx');
+    const all = smartState.results;
+    const doneList = all.filter(function (r) { return !r.pending; });
+    if (filtEl) filtEl.hidden = !doneList.length;
+    if (xlsxBtn) xlsxBtn.disabled = !doneList.length || smartState.busy;
+    if (sumEl) {
+      const stuck = doneList.filter(function (r) { return r.cat === 'stuck'; }).length;
+      const transitN = doneList.filter(function (r) { return r.cat === 'transit'; }).length;
+      const doneN = doneList.filter(function (r) { return r.cat === 'done'; }).length;
+      const apptN = doneList.filter(function (r) { return r.appointment; }).length;
+      sumEl.innerHTML = doneList.length
+        ? '<span class="mfy-pill">' + all.length + ' شحنة</span>' +
+          '<span class="mfy-pill bad">' + stuck + ' عالقة</span>' +
+          '<span class="mfy-pill warn">' + transitN + ' في الطريق</span>' +
+          '<span class="mfy-pill ok">' + doneN + ' مسلّمة</span>' +
+          (apptN ? '<span class="mfy-pill bad">' + apptN + ' عليها ميعاد</span>' : '')
+        : '';
+    }
+    if (!all.length) {
+      bodyEl.innerHTML = '<tr><td colspan="8" style="text-align:center" class="mfy-muted">الصق الأرقام ودوس «فحص الشحنات»</td></tr>';
+      return;
+    }
+    const f = smartState.filter;
+    const rows = all.filter(function (r) {
+      if (r.pending) return f === 'all';
+      if (f === 'stuck') return r.cat === 'stuck';
+      if (f === 'appt') return !!r.appointment;
+      if (f === 'transit') return r.cat === 'transit';
+      if (f === 'done') return r.cat === 'done';
+      return true;
+    });
+    bodyEl.innerHTML = rows.length
+      ? rows.map(smartRowHtml).join('')
+      : '<tr><td colspan="8" style="text-align:center" class="mfy-muted">لا توجد نتائج مطابقة لهذا الفلتر.</td></tr>';
+  }
+
+  function saveSmartResults() {
+    try {
+      lsSet(LS_SMART, {
+        at: new Date().toISOString(),
+        threshold: smartState.threshold || 3,
+        results: smartState.results.filter(function (r) { return !r.pending; }),
+      });
+    } catch (e) {}
+  }
+
+  function loadSmartResults() {
+    const saved = lsGet(LS_SMART, null);
+    if (saved && Array.isArray(saved.results) && saved.results.length) {
+      smartState.results = saved.results;
+      smartState.threshold = saved.threshold || 3;
+      const dEl = $('mfy-smartDays');
+      if (dEl) dEl.value = smartState.threshold;
+      renderSmartRows();
+      const h = $('mfy-smartHint');
+      if (h) h.textContent = 'آخر فحص محفوظ: ' + mwDayLabel(saved.at) + ' ' + mwTimeLabel(saved.at);
+      const cnt = $('mfy-smartCount');
+      if (cnt) cnt.textContent = smartState.results.length + ' شحنة';
+    }
+  }
+
+  async function doSmartSearch() {
+    if (smartState.busy) return;
+    const awbs = parseAwbs($('mfy-smartAwbs').value);
+    if (!awbs.length) { toast('الصق أرقام الشحنات أولًا', true); return; }
+    let threshold = parseInt($('mfy-smartDays').value, 10);
+    if (!threshold || threshold < 1) threshold = 3;
+    if (threshold > 90) threshold = 90;
+    smartState.threshold = threshold;
+    smartState.busy = true;
+    smartState.results = awbs.map(function (awb) { return { awb: awb, pending: true }; });
+    renderSmartRows();
+    const hint = $('mfy-smartHint');
+    for (let i = 0; i < awbs.length; i++) {
+      if (hint) hint.textContent = 'جارٍ فحص الشحنة ' + awbs[i] + ' (' + (i + 1) + '/' + awbs.length + ')…';
+      try {
+        smartState.results[i] = await analyzeSmartAwb(awbs[i], threshold);
+      } catch (e) {
+        smartState.results[i] = { awb: awbs[i], error: e.message, cat: 'error', catLabel: 'خطأ', status: '', location: '', section: '', issuer: '', appointment: null, lastDateStr: '', lastKind: '', days: null, manifests: '' };
+      }
+      renderSmartRows();
+    }
+    smartState.busy = false;
+    saveSmartResults();
+    renderSmartRows();
+    if (hint) hint.textContent = 'اكتمل الفحص — النتائج محفوظة وتقدر تحملها Excel في أي وقت.';
+    toast('اكتمل فحص Smart Search: ' + awbs.length + ' شحنة');
+  }
+
+  function buildSmartXlsx() {
+    const widths = [16, 34, 28, 18, 30, 26, 22, 30];
+    const rows = [];
+    rows.push(['Smart Search — تقرير فحص الشحنات']);
+    rows.push(['تاريخ الفحص', new Date().toLocaleString('ar-EG')]);
+    rows.push(['المستخدم', (state.meta && state.meta.user) || '']);
+    rows.push(['حد العالق', 'منذ ' + (smartState.threshold || 3) + ' أيام بدون حركة']);
+    rows.push([]);
+    rows.push(['رقم الشحنة', 'الحالة', 'الموقف الحالي', 'آخر حركة', 'منذ', 'نوع الإصدار', 'ميعاد', 'التصنيف']);
+    smartState.results.filter(function (r) { return !r.pending; }).forEach(function (r) {
+      rows.push([
+        r.awb || '',
+        r.error ? ('خطأ: ' + r.error) : (r.status || ''),
+        ((r.location || '') + ' / ' + (r.section || '')).trim(),
+        r.lastDateStr ? (r.lastDateStr + ' (' + (r.lastKind || '') + ')') : '',
+        r.days == null ? '' : (r.days === 0 ? 'اليوم' : (r.days === 1 ? 'أمس' : 'منذ ' + r.days + ' يوم')),
+        r.issuer || '',
+        r.appointment || '',
+        r.catLabel || '',
+      ]);
+    });
+    const colsXml = '<cols>' + widths.map(function (w, i) {
+      return '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>';
+    }).join('') + '</cols>';
+    const sheetRows = rows.map(function (row, ri) {
+      const rNum = ri + 1;
+      const cells = row.map(function (val, ci) {
+        if (val === '' || val == null) return '';
+        return '<c r="' + colLetter(ci + 1) + rNum + '" t="inlineStr"><is><t xml:space="preserve">' + xmlEscape(val) + '</t></is></c>';
+      }).join('');
+      return '<row r="' + rNum + '">' + cells + '</row>';
+    }).join('');
+    const sheetXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<sheetViews><sheetView workbookViewId="0" rightToLeft="1"/></sheetViews>' +
+      colsXml + '<sheetData>' + sheetRows + '</sheetData></worksheet>';
+    const workbookXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+      '<sheets><sheet name="Smart Search" sheetId="1" r:id="rId1"/></sheets></workbook>';
+    const contentTypes = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+      '<Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+      '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+      '</Types>';
+    const rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
+      '</Relationships>';
+    const wbRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+      '</Relationships>';
+    const bytes = zipStore([
+      { name: '[Content_Types].xml', content: contentTypes },
+      { name: '_rels/.rels', content: rels },
+      { name: 'xl/workbook.xml', content: workbookXml },
+      { name: 'xl/_rels/workbook.xml.rels', content: wbRels },
+      { name: 'xl/worksheets/sheet1.xml', content: sheetXml },
+    ]);
+    return new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  }
+
+  function downloadSmartXlsx() {
+    if (!smartState.results.some(function (r) { return !r.pending; })) {
+      toast('لا توجد نتائج لتنزيلها', true);
+      return;
+    }
+    const blob = buildSmartXlsx();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const d = new Date();
+    const p2 = function (n) { return String(n).padStart(2, '0'); };
+    a.href = url;
+    a.download = 'smart-search-' + d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate()) + '-' + p2(d.getHours()) + p2(d.getMinutes()) + '.xlsx';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 3000);
+    toast('تم تنزيل تقرير Smart Search');
+  }
+
+  function openSmartPanel() {
+    const panel = $('mfy-smartPanel');
+    if (!panel) return;
+    if (state.meta) {
+      const uEl = $('mfy-smartUser');
+      if (uEl) uEl.textContent = state.meta.user + ' · ' + (state.meta.locationName || '');
+    }
+    panel.classList.add('show');
+    renderSmartRows();
+    setTimeout(function () { try { $('mfy-smartAwbs').focus(); } catch (e) {} }, 40);
+  }
+
+  function closeSmartPanel() {
+    const p = $('mfy-smartPanel');
+    if (p) p.classList.remove('show');
+  }
+
+  function attachSmartPanelControls() {
+    const panel = $('mfy-smartPanel');
+    const head = $('mfy-smartHead');
+    const grip = $('mfy-smartResize');
+    const closeBtn = $('mfy-smartClose');
+    if (closeBtn) closeBtn.addEventListener('click', closeSmartPanel);
+    if (!panel || !head) return;
+    let drag = null;
+    head.addEventListener('pointerdown', function (e) {
+      if (e.target.closest('button')) return;
+      const r = panel.getBoundingClientRect();
+      drag = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+      panel.style.left = r.left + 'px';
+      panel.style.top = r.top + 'px';
+      panel.style.right = 'auto';
+      panel.style.bottom = 'auto';
+      panel.style.width = r.width + 'px';
+      panel.style.height = r.height + 'px';
+      panel.style.maxHeight = 'none';
+      head.classList.add('grabbing');
+      try { head.setPointerCapture(e.pointerId); } catch (x) {}
+    });
+    head.addEventListener('pointermove', function (e) {
+      if (!drag) return;
+      panel.style.left = Math.max(0, Math.min(e.clientX - drag.dx, window.innerWidth - 80)) + 'px';
+      panel.style.top = Math.max(0, Math.min(e.clientY - drag.dy, window.innerHeight - 60)) + 'px';
+    });
+    function endDrag() {
+      if (drag) { drag = null; head.classList.remove('grabbing'); }
+    }
+    head.addEventListener('pointerup', endDrag);
+    head.addEventListener('pointercancel', endDrag);
+    if (grip) {
+      let rz = null;
+      grip.addEventListener('pointerdown', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        const r = panel.getBoundingClientRect();
+        rz = { x: e.clientX, y: e.clientY, w: r.width, h: r.height };
+        panel.style.left = r.left + 'px';
+        panel.style.top = r.top + 'px';
+        panel.style.right = 'auto';
+        panel.style.bottom = 'auto';
+        panel.style.maxHeight = 'none';
+        try { grip.setPointerCapture(e.pointerId); } catch (x) {}
+      });
+      grip.addEventListener('pointermove', function (e) {
+        if (!rz) return;
+        panel.style.width = Math.max(380, rz.w + (e.clientX - rz.x)) + 'px';
+        panel.style.height = Math.max(320, rz.h + (e.clientY - rz.y)) + 'px';
+      });
+      grip.addEventListener('pointerup', function () { rz = null; });
+      grip.addEventListener('pointercancel', function () { rz = null; });
+    }
+  }
+
   function renderMisroutes() {
     const box = $('mfy-fixList');
     if (!box) return;
@@ -3245,6 +3642,20 @@
 
   $('mfy-fixDownload').addEventListener('click', downloadMisroutes);
   $('mfy-xlsxDownload').addEventListener('click', function () { downloadRunXlsx(state.lastRun); });
+  $('mfy-smartRun').addEventListener('click', doSmartSearch);
+  $('mfy-smartXlsx').addEventListener('click', downloadSmartXlsx);
+  $('mfy-smartAwbs').addEventListener('input', function () {
+    $('mfy-smartCount').textContent = parseAwbs($('mfy-smartAwbs').value).length + ' شحنة';
+  });
+  root.querySelectorAll('.mfy-radar-filter').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      smartState.filter = btn.getAttribute('data-f') || 'all';
+      root.querySelectorAll('.mfy-radar-filter').forEach(function (b) {
+        b.classList.toggle('active', b === btn);
+      });
+      renderSmartRows();
+    });
+  });
   $('mfy-logRefresh').addEventListener('click', function () {
     state.selectedLog = null;
     $('mfy-logText').hidden = true;
@@ -3303,12 +3714,14 @@
   }
 
   function applyEntryVisibility() {
-    var entry = document.getElementById(ENTRY_ID);
-    if (!entry) return;
     var show = permState.loaded && permState.allowed;
-    entry.style.display = show ? '' : 'none';
-    entry.setAttribute('aria-hidden', show ? 'false' : 'true');
-    entry.setAttribute('data-mat-permission-hidden', show ? 'false' : 'true');
+    [ENTRY_ID, 'mat-smart-search-entry'].forEach(function (id) {
+      var entry = document.getElementById(id);
+      if (!entry) return;
+      entry.style.display = show ? '' : 'none';
+      entry.setAttribute('aria-hidden', show ? 'false' : 'true');
+      entry.setAttribute('data-mat-permission-hidden', show ? 'false' : 'true');
+    });
   }
 
   async function refreshPermission() {
@@ -3409,10 +3822,77 @@
     return true;
   }
 
+  function ensureSmartEntry() {
+    var smart = document.getElementById('mat-smart-search-entry');
+    var workerEntry = document.getElementById(ENTRY_ID);
+    if (smart) {
+      if (workerEntry && workerEntry.parentElement) {
+        if (smart.parentElement !== workerEntry.parentElement || smart.previousElementSibling !== workerEntry) {
+          if (workerEntry.nextSibling) workerEntry.parentElement.insertBefore(smart, workerEntry.nextSibling);
+          else workerEntry.parentElement.appendChild(smart);
+        }
+      } else {
+        var mt = mwManifestContainer();
+        if (mt && smart.parentElement !== mt.parent) {
+          if (mt.after && mt.after.nextSibling) mt.parent.insertBefore(smart, mt.after.nextSibling);
+          else mt.parent.appendChild(smart);
+        }
+      }
+      applyEntryVisibility();
+      return true;
+    }
+    var target = null;
+    if (workerEntry && workerEntry.parentElement) {
+      target = { parent: workerEntry.parentElement, after: workerEntry };
+    } else {
+      target = mwManifestContainer() || mwContainer();
+    }
+    if (!target || !target.parent) return false;
+
+    var el = document.createElement('div');
+    el.id = 'mat-smart-search-entry';
+    el.className = 'mode-btn';
+    el.setAttribute('role', 'button');
+    el.setAttribute('tabindex', '0');
+    el.innerHTML =
+      '<span style="display:flex;align-items:center">' +
+        '<span class="mode-icon">🔍</span>' +
+        '<span>Smart Search</span>' +
+      '</span>' +
+      '<span class="mat-v19-entry-tag">LIVE</span>';
+
+    function activateSmart() {
+      if (!permState.loaded || !permState.allowed) {
+        toast('صلاحية Smart Search غير مفعّلة لحسابك — فعّلها من صفحة الإدارة ثم حدّث الصفحة.', true);
+        refreshPermission();
+        return;
+      }
+      openSmartPanel();
+    }
+    el.addEventListener('click', activateSmart);
+    el.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        e.stopPropagation();
+        activateSmart();
+      }
+    });
+
+    if (target.after && target.after.nextSibling) {
+      target.parent.insertBefore(el, target.after.nextSibling);
+    } else {
+      target.parent.appendChild(el);
+    }
+    applyEntryVisibility();
+    return true;
+  }
+
   function installEntryWatcher() {
     ensureEntry();
+    ensureSmartEntry();
     setInterval(function () {
       try { ensureEntry(); } catch (e) {}
+      try { ensureSmartEntry(); } catch (e) {}
     }, 700);
     refreshPermission();
     setInterval(function () { refreshPermission(); }, 5000);
@@ -3584,9 +4064,11 @@
 
   mwApplySavedGeometry();
   mwAttachWindowControls();
+  attachSmartPanelControls();
 
   renderLogs();
   renderMisroutes();
+  loadSmartResults();
   installEntryWatcher();
 
   console.info('[MAT Tool] Manifest Worker module installed (permission: ' + PERMISSION_FIELD + ').');
