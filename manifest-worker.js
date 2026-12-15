@@ -15,6 +15,7 @@
   const MODULE_TAG = 'AUTO';
 
   const PERMISSION_FIELD = 'manifestBuilderUsers';
+  const SMART_PERMISSION_FIELD = 'smartSearchUsers';
   const FIREBASE_STATUS_URL = 'https://matrix-tool-admin-default-rtdb.firebaseio.com/systemStatus.json';
   const ENTRY_ID = 'mat-manifest-worker-entry';
 
@@ -1439,8 +1440,8 @@
     width: min(760px, calc(100vw - 24px)); height: auto; max-height: calc(100vh - 94px);
     display: none; flex-direction: column; overflow: hidden;
     background: linear-gradient(170deg, #ffffff 0%, #f3f8f6 100%);
-    border: 1px solid #d7e5e0; border-radius: 16px;
-    box-shadow: 0 30px 70px -25px rgba(15,23,42,.35), 0 0 0 1px rgba(13,148,136,.05);
+    border: 1px solid #cfe3dd; border-radius: 18px;
+    box-shadow: 0 34px 80px -28px rgba(15,23,42,.45), 0 12px 28px -18px rgba(13,148,136,.25), 0 0 0 1px rgba(13,148,136,.06);
     transition: box-shadow .2s ease;
   }
   .mfy-wrap.open .mfy-panel { display: flex; animation: mwIn .18s ease-out; }
@@ -1449,8 +1450,8 @@
   .mfy-head {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
     padding: 9px 13px; color: #0f172a; flex: none; cursor: grab; touch-action: none; user-select: none;
-    background: linear-gradient(115deg, #e9f6f2 0%, #e2f1fb 100%);
-    border-bottom: 1px solid #cfe4de;
+    background: linear-gradient(115deg, #dff3ec 0%, #e2f1fb 55%, #eef7f2 100%);
+    border-bottom: 2px solid #99d5c9;
   }
   .mfy-head.grabbing { cursor: grabbing; }
   .mfy-head .t { display: flex; align-items: center; gap: 9px; min-width: 0; }
@@ -1584,10 +1585,15 @@
   .mfy-table th { position: sticky; top: 0; background: #eef4f2; color: #52707c; font-size: 12px; font-weight: 800; z-index: 1; }
   .mfy-table tr:last-child td { border-bottom: 0; }
   .mfy-table tbody tr:hover td { background: #f3f8f7; }
+  .mfy-table tbody tr:nth-child(even) td { background: #f7faf9; }
+  .mfy-table th { letter-spacing: .2px; }
   .mfy-table .awb { font-family: Consolas, monospace; font-weight: 700; color: #0369a1; direction: ltr; white-space: nowrap; }
   .mfy-sub { font-size: 12px; color: #64748b; margin-top: 2px; }
   .mfy-steps { display: flex; flex-direction: column; gap: 3px; }
-  .mfy-step { display: inline-flex; align-items: center; gap: 5px; width: fit-content; padding: 3px 10px; border-radius: 9px; font-size: 12.5px; font-weight: 700; background: #ccfbf1; color: #115e59; animation: mwStep .18s ease-out; }
+  .mfy-step { display: inline-flex; align-items: center; gap: 5px; width: fit-content; padding: 3px 10px; border-radius: 9px; font-size: 12.5px; font-weight: 700; background: #ccfbf1; color: #115e59; border-right: 3px solid rgba(0,0,0,.18); animation: mwStep .18s ease-out; }
+  .mw-insights { background: #eef6ff; border: 1px solid #bfdbfe; border-radius: 12px; padding: 9px 12px; margin: 0 0 10px; font-size: 12.5px; line-height: 1.8; color: #1e3a5f; }
+  .mw-insights b { color: #0b3d39; }
+  .mw-insights:empty { display: none; }
   @keyframes mwStep { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
   .mfy-step.bad { background: #fee2e2; color: #b91c1c; }
   .mfy-step.done { background: #dcfce7; color: #15803d; }
@@ -1655,8 +1661,8 @@
     width: min(920px, calc(100vw - 24px)); height: auto; max-height: calc(100vh - 94px);
     display: none; flex-direction: column; overflow: hidden;
     background: linear-gradient(170deg, #ffffff 0%, #f3f8f6 100%);
-    border: 1px solid #d7e5e0; border-radius: 16px;
-    box-shadow: 0 30px 70px -25px rgba(15,23,42,.35), 0 0 0 1px rgba(13,148,136,.05);
+    border: 1px solid #cfe3dd; border-radius: 18px;
+    box-shadow: 0 34px 80px -28px rgba(15,23,42,.45), 0 12px 28px -18px rgba(13,148,136,.25), 0 0 0 1px rgba(13,148,136,.06);
     direction: rtl; font-family: "Segoe UI", Tahoma, Arial, sans-serif; color: #0f172a; font-size: 14px;
   }
   .mfy-smart-panel.show { display: flex; animation: mwIn .18s ease-out; }
@@ -1802,6 +1808,7 @@
           </div>
 
           <div class="mfy-result" id="mfy-result" hidden>
+            <div id="mfy-insights"></div>
             <div class="mfy-draft" id="mfy-draftBox">
               <span>المانيفست:</span>
               <span class="num" id="mfy-draftNum"></span>
@@ -2482,8 +2489,39 @@
       '<div class="mfy-sub">' + escapeHtml(p.statusName || '') + '</div>';
   }
 
+  function planInsights(plan) {
+    const rows = plan.rows || [];
+    if (!rows.length) return '';
+    const items = [];
+    const apptRows = rows.filter(function (r) { return r.appointment; });
+    if (apptRows.length) {
+      const today0 = new Date();
+      today0.setHours(0, 0, 0, 0);
+      let overdue = 0;
+      apptRows.forEach(function (r) {
+        const d = parseAnyDate(String(r.appointment).split('|')[0].trim()) || parseAnyDate(r.appointment);
+        if (d && d < today0) overdue++;
+      });
+      items.push('<b>' + apptRows.length + ' عليها ميعاد</b>' + (overdue ? ' — منها <b>' + overdue + ' متأخرة</b>' : ''));
+    }
+    const fixN = rows.filter(function (r) {
+      return r.steps && r.steps.some(function (s) { return s.op === 'transfer' || s.op === 'redirect' || s.op === 'intake'; });
+    }).length;
+    if (fixN) items.push('<b>' + fixN + '</b> ستُحوَّل/تُدخَل تلقائيًا من مكانها');
+    const blockedN = rows.filter(function (r) { return r.blocked; }).length;
+    if (blockedN) items.push('<b>' + blockedN + '</b> بها ملاحظات تمنع التنفيذ');
+    const s = plan.summary || {};
+    const doneN = s.onTarget || 0;
+    if (doneN) items.push('<b>' + doneN + '</b> ' + (plan.mode !== 'manifest' ? 'في موقع الاستلام بالفعل' : 'على المانيفست بالفعل'));
+    const readyN = (s.ready || 0) + doneN;
+    const pct = Math.round((readyN / rows.length) * 100);
+    items.push('جاهزية الدفعة: <b>' + pct + '%</b>');
+    return '<div class="mw-insights"><b>قراءة ذكية للدفعة:</b> ' + items.join(' · ') + '</div>';
+  }
+
   function renderPlan(plan) {
     $('mfy-result').hidden = false;
+    $('mfy-insights').innerHTML = planInsights(plan);
     $('mfy-after').hidden = true;
     $('mfy-execBlock').hidden = false;
     $('mfy-chkConfirm').checked = false;
@@ -3681,7 +3719,7 @@
    * تتم المطابقة بـ deviceId أو اسم المستخدم، وتتحدّث القائمة كل 5 ثوانٍ.
    */
 
-  var permState = { loaded: false, allowed: false };
+  var permState = { loaded: false, allowed: false, smartAllowed: false, holidays: [] };
 
   function mwDeviceId() {
     try {
@@ -3703,8 +3741,8 @@
     }
   }
 
-  function mwHasPermission(config) {
-    var list = config && Array.isArray(config[PERMISSION_FIELD]) ? config[PERMISSION_FIELD] : [];
+  function mwHasPermission(config, field) {
+    var list = config && Array.isArray(config[field || PERMISSION_FIELD]) ? config[field || PERMISSION_FIELD] : [];
     var dev = mwDeviceId().toLowerCase();
     var usr = mwUserName().toLowerCase();
     return list.some(function (v) {
@@ -3714,10 +3752,11 @@
   }
 
   function applyEntryVisibility() {
-    var show = permState.loaded && permState.allowed;
     [ENTRY_ID, 'mat-smart-search-entry'].forEach(function (id) {
       var entry = document.getElementById(id);
       if (!entry) return;
+      var allowed = id === ENTRY_ID ? permState.allowed : permState.smartAllowed;
+      var show = permState.loaded && allowed;
       entry.style.display = show ? '' : 'none';
       entry.setAttribute('aria-hidden', show ? 'false' : 'true');
       entry.setAttribute('data-mat-permission-hidden', show ? 'false' : 'true');
@@ -3730,11 +3769,13 @@
       if (!res.ok) throw new Error('HTTP ' + res.status);
       var data = await res.json();
       permState.loaded = true;
-      permState.allowed = mwHasPermission(data || {});
+      permState.allowed = mwHasPermission(data || {}, PERMISSION_FIELD);
+      permState.smartAllowed = mwHasPermission(data || {}, SMART_PERMISSION_FIELD);
       permState.holidays = data && Array.isArray(data.holidays) ? data.holidays : (permState.holidays || []);
     } catch (e) {
       permState.loaded = false;
       permState.allowed = false;
+      permState.smartAllowed = false;
     }
     applyEntryVisibility();
     return permState.allowed;
@@ -3862,7 +3903,7 @@
       '<span class="mat-v19-entry-tag">LIVE</span>';
 
     function activateSmart() {
-      if (!permState.loaded || !permState.allowed) {
+      if (!permState.loaded || !permState.smartAllowed) {
         toast('صلاحية Smart Search غير مفعّلة لحسابك — فعّلها من صفحة الإدارة ثم حدّث الصفحة.', true);
         refreshPermission();
         return;
@@ -3903,6 +3944,7 @@
     name: MODULE_NAME,
     permissionField: PERMISSION_FIELD,
     hasPermission: function () { return permState.loaded && permState.allowed; },
+    hasSmartPermission: function () { return permState.loaded && permState.smartAllowed; },
     refreshPermission: refreshPermission,
     open: openPanel,
     close: closePanel,

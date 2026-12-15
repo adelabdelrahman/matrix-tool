@@ -74,7 +74,7 @@
         // Existing Firebase permission arrays. These names are intentionally unchanged.
         const USER_PERMISSION_FIELDS = [
             'podUsers', 'wafaUsers', 'bankUsers', 'returnsUsers',
-            'addBillUsers', 'drsAlertUsers', 'autoPilotUsers', 'forceEditUsers', 'manifestUsers', 'managePodDateUsers', 'manifestBuilderUsers'
+            'addBillUsers', 'drsAlertUsers', 'autoPilotUsers', 'forceEditUsers', 'manifestUsers', 'managePodDateUsers', 'manifestBuilderUsers', 'smartSearchUsers'
         ];
         const DATA_PERMISSION_FIELDS = ['podUsers', 'wafaUsers', 'bankUsers', 'returnsUsers'];
 
@@ -186,7 +186,7 @@
             const [messages, setMessages] = useState({});
             
             // 🛑 تحديث حالة الـ Config لإضافة forceEditUsers 🛑
-            const [systemConfig, setSystemConfig] = useState({ isActive: true, password: '0282003', blockedDevices: [], accDb: {}, holidays: [], autoPilotUsers: [], forceEditUsers: [], addBillUsers: [], drsAlertUsers: [], podUsers: [], wafaUsers: [], bankUsers: [], returnsUsers: [], manifestUsers: [], managePodDateUsers: [], manifestBuilderUsers: [], modeAccessEnabled: false, modeAccessInitialized: false });
+            const [systemConfig, setSystemConfig] = useState({ isActive: true, password: '0282003', blockedDevices: [], accDb: {}, holidays: [], autoPilotUsers: [], forceEditUsers: [], addBillUsers: [], drsAlertUsers: [], podUsers: [], wafaUsers: [], bankUsers: [], returnsUsers: [], manifestUsers: [], managePodDateUsers: [], manifestBuilderUsers: [], smartSearchUsers: [], modeAccessEnabled: false, modeAccessInitialized: false });
             const [passcodeDraft, setPasscodeDraft] = useState('0282003');
 const passcodeDirtyRef = useRef(false);
 const passcodeEditVersionRef = useRef(0);
@@ -254,6 +254,7 @@ const passcodeEditVersionRef = useRef(0);
                             manifestUsers: Array.isArray(configData.manifestUsers) ? configData.manifestUsers : [],
                             managePodDateUsers: Array.isArray(configData.managePodDateUsers) ? configData.managePodDateUsers : [],
                             manifestBuilderUsers: Array.isArray(configData.manifestBuilderUsers) ? configData.manifestBuilderUsers : [],
+                            smartSearchUsers: Array.isArray(configData.smartSearchUsers) ? configData.smartSearchUsers : [],
                             podUsers: configData.podUsers || [],
                             wafaUsers: configData.wafaUsers || [],
                             bankUsers: configData.bankUsers || [],
@@ -323,6 +324,7 @@ const passcodeEditVersionRef = useRef(0);
                             manifestUsers: newConfig.manifestUsers || [],
                             managePodDateUsers: newConfig.managePodDateUsers || [],
                             manifestBuilderUsers: newConfig.manifestBuilderUsers || [],
+                            smartSearchUsers: newConfig.smartSearchUsers || [],
                             podUsers: newConfig.podUsers || [],
                             wafaUsers: newConfig.wafaUsers || [],
                             bankUsers: newConfig.bankUsers || [],
@@ -507,7 +509,7 @@ const passcodeEditVersionRef = useRef(0);
                     if (systemConfig.modeAccessEnabled !== true) partial.modeAccessEnabled = true;
                 }
 
-                ['addBillUsers', 'drsAlertUsers', 'autoPilotUsers', 'forceEditUsers', 'manifestUsers', 'managePodDateUsers', 'manifestBuilderUsers'].forEach(field => {
+                ['addBillUsers', 'drsAlertUsers', 'autoPilotUsers', 'forceEditUsers', 'manifestUsers', 'managePodDateUsers', 'manifestBuilderUsers', 'smartSearchUsers'].forEach(field => {
                     if (!permissionTouchedFields[field]) return;
                     const next = Array.isArray(systemConfig[field]) ? [...systemConfig[field]] : [];
                     ids.forEach(id => {
@@ -1113,6 +1115,9 @@ const passcodeEditVersionRef = useRef(0);
                                                                     <PermissionSwitch label="Smart Manifest Finder" description="Allow or revoke this user's access to the MANIFEST tool in MAT-TOOL" checked={permissionDraft.manifestUsers} grantedCount={getPermissionGrantCount('manifestUsers', selectedPermissionGroup.deviceIds)} totalCount={selectedPermissionGroup.deviceIds.length} onChange={v=>updatePermissionDraft('manifestUsers',v)} />
                                                                     <div className="mt-2">
                                                                         <PermissionSwitch label="Manifest Worker" description="Allow or revoke this user's access to the Manifest Worker module in MAT-TOOL" checked={permissionDraft.manifestBuilderUsers} grantedCount={getPermissionGrantCount('manifestBuilderUsers', selectedPermissionGroup.deviceIds)} totalCount={selectedPermissionGroup.deviceIds.length} onChange={v=>updatePermissionDraft('manifestBuilderUsers',v)} />
+                                                                    </div>
+                                                                    <div className="mt-2">
+                                                                        <PermissionSwitch label="Smart Search" description="Allow or revoke this user's access to the Smart Search radar in MAT-TOOL" checked={permissionDraft.smartSearchUsers} grantedCount={getPermissionGrantCount('smartSearchUsers', selectedPermissionGroup.deviceIds)} totalCount={selectedPermissionGroup.deviceIds.length} onChange={v=>updatePermissionDraft('smartSearchUsers',v)} />
                                                                     </div>
                                                                     <p className="mt-2 text-[10px] leading-relaxed text-slate-500">Applies to all registered PC IDs linked to this username. The tool checks this permission before opening and refreshes it periodically.</p>
                                                                 </div>
