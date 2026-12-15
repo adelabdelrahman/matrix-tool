@@ -391,6 +391,57 @@
     ctx.log(awb, 'تغيير الحالة ' + p.StatusID + ' (' + (p.StatusName || '') + ') ← ' + TARGET_STATUS + ' (Relation: Personal)');
   }
 
+  function extractShipmentMeta(bill) {
+    const meta = { issuer: '', appointment: null };
+    if (!bill) return meta;
+    meta.issuer = String(bill.Sender_Company || '').trim();
+    const recvCo = String(bill.Receiver_Company || '');
+    const am = /appointment|ميعاد/i.exec(recvCo);
+    if (am) {
+      const before = recvCo.slice(0, am.index)
+        .replace(/\*+\s*$/, '')
+        .replace(/[|\-–—]\s*$/, '')
+        .replace(/\*+\s*$/, '')
+        .trim();
+      meta.appointment = before || recvCo.trim();
+    }
+    return meta;
+  }
+
+  async function applyUndelivered88(awb, ctx, result) {
+    const pod = await podSearch(awb);
+    const p = pod.row;
+    if (!p) {
+      throw new Error('فشل التحول إلى Undelivered unit في POD: لم يتم العثور على سجل POD');
+    }
+    const st = Number(p.StatusID);
+    if (LEAVE_STATUSES.has(st)) {
+      ctx.log(awb, 'حالة نهائية (#' + st + ') — لا يتم تحويلها إلى Undelivered unit');
+      return;
+    }
+    if (st === 88) {
+      ctx.log(awb, 'الحالة بالفعل Undelivered unit (#88)');
+      return;
+    }
+    const personalId = await getPersonalRelationId();
+    const now = new Date();
+    const pad = function (n) { return String(n).padStart(2, '0'); };
+    const dt = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()) +
+      'T' + pad(now.getHours()) + ':' + pad(now.getMinutes());
+    try {
+      await updatePodStatus(p, 88, personalId, dt);
+    } catch (e) {
+      throw new Error('فشل التحول إلى Undelivered unit في POD: ' + e.message);
+    }
+    const check = await podSearch(awb);
+    const nowStatus = check.row ? Number(check.row.StatusID) : null;
+    if (nowStatus !== 88) {
+      throw new Error('فشل التحول إلى Undelivered unit في POD: السيرفر قبل الطلب لكن الحالة لم تتغير (الحالية #' + (nowStatus == null ? '—' : nowStatus) + ')');
+    }
+    result.actions.push('Undelivered unit (#88)');
+    ctx.log(awb, 'تم التحويل إلى Undelivered unit (#88)');
+  }
+
   async function stockIntake(awb, sectionId) {
     return mf('intake', { sectionId: String(sectionId), awbs: String(awb) });
   }
@@ -546,6 +597,9 @@
           change: CHANGE_TO_28.has(Number(p.StatusID)),
         };
         row.pod = podInfo;
+        const meta = extractShipmentMeta(pod.bill);
+        row.issuer = meta.issuer;
+        row.appointment = meta.appointment;
       }
     } catch (e) {
       row.pod = { error: e.message };
@@ -833,6 +887,8 @@
         location: row.location || '',
         section: row.section || '',
         pod: row.pod && row.pod.statusId != null ? ('#' + row.pod.statusId + ' ' + (row.pod.statusName || '')) : '',
+            issuer: row.issuer || '',
+            appointment: row.appointment || '',
       },
     };
 
@@ -988,6 +1044,8 @@
             location: row.location || '',
             section: row.section || '',
             pod: row.pod && row.pod.statusId != null ? ('#' + row.pod.statusId + ' ' + (row.pod.statusName || '')) : '',
+            issuer: row.issuer || '',
+            appointment: row.appointment || '',
           },
         };
         log(awb, 'فشل: ' + row.blocked, 'error');
@@ -1037,6 +1095,12 @@
         label: 'تغيير الحالة ' + podInfo.statusId + ' ← ' + TARGET_STATUS,
       });
     }
+    if (state.auto88 && !(podInfo && podInfo.leave) && !(podInfo && podInfo.statusId === 88)) {
+      row.steps.push({
+        op: 'status88',
+        label: 'Undelivered unit (#88) بعد الاستلام',
+      });
+    }
     return row;
   }
 
@@ -1077,6 +1141,9 @@
           change: CHANGE_TO_28.has(Number(p.StatusID)),
         };
         row.pod = podInfo;
+        const meta = extractShipmentMeta(pod.bill);
+        row.issuer = meta.issuer;
+        row.appointment = meta.appointment;
       }
     } catch (e) {
       row.pod = { error: e.message };
@@ -1199,14 +1266,22 @@
         location: row.location || '',
         section: row.section || '',
         pod: row.pod && row.pod.statusId != null ? ('#' + row.pod.statusId + ' ' + (row.pod.statusName || '')) : '',
+            issuer: row.issuer || '',
+            appointment: row.appointment || '',
       },
     };
 
     if (row.doneAtTarget) {
-      result.ok = true;
       result.note = 'موجودة بالفعل في موقع الاستلام';
       result.final = row.location + ' / ' + row.section + ' · ' + row.status;
       ctx.log(row.awb, result.note);
+      try {
+        if (ctx.auto88) await applyUndelivered88(row.awb, ctx, result);
+        result.ok = true;
+      } catch (e) {
+        result.error = e.message;
+        ctx.log(row.awb, 'فشل: ' + e.message, 'error');
+      }
       return result;
     }
 
@@ -1255,6 +1330,7 @@
         throw new Error('الشحنة ليست بعدُ في موقع الاستلام المحدد (الحالي: ' + t.location + ' / ' + t.section + ')');
       }
       ctx.log(row.awb, 'تم الاستلام في ' + locName(init, to.loc) + ' / ' + secName(init, to.sec));
+      if (ctx.auto88) await applyUndelivered88(row.awb, ctx, result);
       result.ok = true;
     } catch (e) {
       result.error = e.message;
@@ -1276,10 +1352,10 @@
     const run = {
       at: new Date().toISOString(),
       user: init.user,
-      mode: 'receive',
+      mode: plan.mode === 'internal' ? 'internal' : 'receive',
       from: null,
       to: to,
-      fromName: 'تلقائي (مكان الشحنة)',
+      fromName: plan.mode === 'internal' ? 'أي قسم في الفرع' : 'تلقائي (مكان الشحنة)',
       toName: locName(init, to.loc) + ' / ' + secName(init, to.sec),
       dispatchRequested: false,
       events: [],
@@ -1300,6 +1376,7 @@
     const ctx = {
       log: log,
       getDraft: function () { return null; },
+      auto88: !!plan.auto88,
     };
 
     for (const awb of plan.awbs) {
@@ -1313,6 +1390,8 @@
             location: row.location || '',
             section: row.section || '',
             pod: row.pod && row.pod.statusId != null ? ('#' + row.pod.statusId + ' ' + (row.pod.statusName || '')) : '',
+            issuer: row.issuer || '',
+            appointment: row.appointment || '',
           },
         };
         log(awb, 'فشل: ' + row.blocked, 'error');
@@ -1399,6 +1478,19 @@
   .mw-mode-btn { flex: 1; border: 1px solid transparent; background: transparent; color: #52707c; padding: 8px 10px; border-radius: 9px; font-size: 13px; font-weight: 800; cursor: pointer; transition: background .15s ease, color .15s ease, box-shadow .15s ease; }
   .mw-mode-btn.active { background: linear-gradient(135deg, #0f766e, #1d6fb8); color: #fff; box-shadow: 0 4px 12px -4px rgba(15,118,110,.55); }
   .mw-from-auto { opacity: .55; pointer-events: none; }
+  .mw-live-card { background: #ffffff; border: 1.5px solid #dbe7e3; border-radius: 13px; padding: 10px 12px; margin: 0 0 11px; transition: border-color .2s ease, box-shadow .2s ease; }
+  .mw-live-card[hidden] { display: none; }
+  .mw-live-card.appt { border-color: #fca5a5; background: #fef2f2; animation: mwApptPulse 1.4s ease-in-out infinite; }
+  @keyframes mwApptPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(220,38,38,.22); } 50% { box-shadow: 0 0 0 6px rgba(220,38,38,.10); } }
+  .mw-live-head { display: flex; align-items: center; gap: 9px; margin-bottom: 7px; }
+  .mw-live-awb { font-family: Consolas, "Courier New", monospace; font-weight: 800; font-size: 15px; color: #0369a1; direction: ltr; }
+  .mw-live-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 14px; font-size: 12.5px; color: #1e293b; }
+  .mw-live-grid > div { display: flex; flex-direction: column; min-width: 0; }
+  .mw-live-lbl { font-size: 11px; font-weight: 700; color: #64748b; margin-bottom: 1px; }
+  .mw-live-grid span:not(.mw-live-lbl) { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mfy-appt { color: #b91c1c; font-weight: 800; font-size: 12px; margin-top: 2px; }
+  .mw-row-appt td { background: #fef2f2 !important; }
+  .mw-row-appt td:first-child { border-right: 3px solid #dc2626; }
   .mfy-lbl { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13.5px; font-weight: 800; color: #134e4a; margin: 0 0 6px; }
   .mfy-lbl .side { display: inline-flex; align-items: center; gap: 7px; }
   .mfy-muted { color: #64748b; font-size: 12.5px; font-weight: 600; }
@@ -1619,6 +1711,19 @@
           <div class="mw-mode-toggle" role="tablist" aria-label="وضع التشغيل">
             <button class="mw-mode-btn active" id="mfy-modeManifest" type="button">تجميع مانيفست</button>
             <button class="mw-mode-btn" id="mfy-modeReceive" type="button">استلام من أي فرع</button>
+            <button class="mw-mode-btn" id="mfy-modeInternal" type="button">استلام داخلي من أي قسم</button>
+          </div>
+          <div class="mw-live-card" id="mfy-liveCard" hidden>
+            <div class="mw-live-head">
+              <span class="mw-live-awb" id="mfy-liveAwb">—</span>
+              <span class="mfy-pill bad" id="mfy-liveBadge" hidden>ميعاد</span>
+            </div>
+            <div class="mw-live-grid">
+              <div><span class="mw-live-lbl">نوع الإصدار</span><span id="mfy-liveIssuer">—</span></div>
+              <div><span class="mw-live-lbl">ميعاد الاستلام</span><span id="mfy-liveAppt">لا يوجد</span></div>
+              <div><span class="mw-live-lbl">الحالة</span><span id="mfy-liveStatus">—</span></div>
+              <div><span class="mw-live-lbl">الموقع الحالي</span><span id="mfy-liveLoc">—</span></div>
+            </div>
           </div>
           <div class="mfy-lbl">
             <span>أرقام الشحنات</span>
@@ -1704,6 +1809,9 @@
               <div class="mfy-opts" id="mfy-dispatchOpt">
                 <label><input type="checkbox" id="mfy-chkDispatch" /> إرسال المانيفست بعد الإضافة</label>
               </div>
+              <label class="mfy-opts" id="mfy-auto88Opt" style="display:none">
+                <input type="checkbox" id="mfy-chkAuto88" checked> بعد الاستلام: تحويل الحالة إلى Undelivered unit (#88)
+              </label>
               <div class="mfy-actions">
                 <button class="mfy-btn danger" id="mfy-execute" disabled>تنفيذ العمليات</button>
                 <span class="mfy-hint">تحلّ الوحدة المشكلات تلقائيًا: فرع/قسم غير صحيح، في الطريق، POD — وفق تحديدك أعلاه.</span>
@@ -1814,6 +1922,7 @@
     selectedLog: null,
     lastRun: null,
     mode: 'manifest',
+    auto88: true,
   };
 
   let toastTimer = null;
@@ -2106,6 +2215,12 @@
     if (els.search) els.search.disabled = disabled;
   }
 
+  function syncAuto88Visibility() {
+    const el = $('mfy-auto88Opt');
+    if (!el) return;
+    el.style.display = effectiveMode() === 'receive' ? '' : 'none';
+  }
+
   function applyFromAutoState() {
     const isAuto = getComboValue('mfy-fromLoc') === 'auto';
     setComboDisabled('mfy-fromSec', isAuto);
@@ -2118,30 +2233,35 @@
       setComboValue('mfy-fromSec', defSec, false);
     }
     const capEl = $('mfy-fromCap');
-    if (capEl) capEl.textContent = isAuto ? 'من — تلقائي' : 'من';
+    if (capEl) capEl.textContent = isAuto ? (state.mode === 'internal' ? 'من — أي قسم في فرعي' : 'من — تلقائي') : 'من';
     const dispOptEl = $('mfy-dispatchOpt');
     if (dispOptEl) dispOptEl.style.display = isAuto ? 'none' : '';
+    syncAuto88Visibility();
   }
 
   function setMode(mode, fire) {
-    state.mode = mode === 'receive' ? 'receive' : 'manifest';
+    state.mode = (mode === 'receive' || mode === 'internal') ? mode : 'manifest';
     const bm = $('mfy-modeManifest');
     const br = $('mfy-modeReceive');
+    const bi = $('mfy-modeInternal');
     if (bm) bm.classList.toggle('active', state.mode === 'manifest');
     if (br) br.classList.toggle('active', state.mode === 'receive');
+    if (bi) bi.classList.toggle('active', state.mode === 'internal');
     const fields = root.querySelectorAll('.mfy-field');
     const fromField = fields && fields[0] ? fields[0] : null;
     const cap = $('mfy-fromCap');
     const dispOpt = $('mfy-dispatchOpt');
-    if (state.mode === 'receive') {
+    if (state.mode !== 'manifest') {
       if (fromField) fromField.classList.add('mw-from-auto');
-      if (cap) cap.textContent = 'من — تلقائي';
+      if (cap) cap.textContent = state.mode === 'internal' ? 'من — أي قسم في فرعي' : 'من — تلقائي';
       setComboValue('mfy-fromLoc', 'auto', false);
       applyFromAutoState();
       setComboDisabled('mfy-fromLoc', true);
       setComboDisabled('mfy-fromSec', true);
       if (dispOpt) dispOpt.style.display = 'none';
-      $('mfy-previewHint').textContent = 'وضع الاستلام: حدّد «إلى» فقط — مكان كل شحنة يُبحث تلقائيًا.';
+      $('mfy-previewHint').textContent = state.mode === 'internal'
+        ? 'وضع الاستلام الداخلي: حدّد «إلى» (قسم الاستلام) فقط — أي قسم في فرعك مقبول كمصدر.'
+        : 'وضع الاستلام: حدّد «إلى» فقط — مكان كل شحنة يُبحث تلقائيًا.';
     } else {
       if (fromField) fromField.classList.remove('mw-from-auto');
       if (cap) cap.textContent = 'من';
@@ -2153,11 +2273,13 @@
       if (dispOpt) dispOpt.style.display = '';
       $('mfy-previewHint').textContent = '';
     }
+    syncAuto88Visibility();
+    scheduleLiveLookup();
     if (fire) invalidate();
   }
 
   function effectiveMode() {
-    return (state.mode === 'receive' || getComboValue('mfy-fromLoc') === 'auto') ? 'receive' : 'manifest';
+    return (state.mode === 'receive' || state.mode === 'internal' || getComboValue('mfy-fromLoc') === 'auto') ? 'receive' : 'manifest';
   }
 
   function swapPairs() {
@@ -2178,7 +2300,8 @@
   function inputsKey(awbs, from, to) {
     const eff = effectiveMode();
     return eff + '|' + awbs.join(',') + '|' +
-      (eff === 'receive' ? 'auto' : from.loc + '/' + from.sec) + '|' + to.loc + '/' + to.sec;
+      (eff === 'receive' ? 'auto' : from.loc + '/' + from.sec) + '|' + to.loc + '/' + to.sec +
+      '|' + (eff === 'receive' ? (state.auto88 ? '88' : 'no88') : '-');
   }
 
   function invalidate() {
@@ -2228,7 +2351,8 @@
           : await planRow(awb, from, to, state.meta, draft ? draft.id : null));
       }
       const plan = {
-        mode: effMode,
+        mode: state.mode === 'internal' ? 'internal' : effMode,
+        auto88: !!state.auto88,
         awbs: awbs,
         from: effMode === 'receive' ? null : from,
         to: to,
@@ -2262,7 +2386,7 @@
   function stepClass(op) {
     if (op === 'pod') return 'mfy-step pod';
     if (op === 'move') return 'mfy-step move';
-    if (op === 'redirect' || op === 'transfer' || op === 'intake') return 'mfy-step fix';
+    if (op === 'redirect' || op === 'transfer' || op === 'intake' || op === 'status88') return 'mfy-step fix';
     return 'mfy-step';
   }
 
@@ -2303,7 +2427,7 @@
     $('mfy-execute').disabled = true;
     $('mfy-dispatch').hidden = true;
 
-    $('mfy-draftBox').hidden = plan.mode === 'receive';
+    $('mfy-draftBox').hidden = plan.mode !== 'manifest';
     if (plan.draft) {
       $('mfy-draftNum').textContent = plan.draft.number;
       $('mfy-draftState').textContent = 'مسودة موجودة';
@@ -2316,15 +2440,18 @@
     $('mfy-sum').innerHTML =
       '<span class="mfy-pill">' + s.total + ' شحنة</span>' +
       '<span class="mfy-pill ok">' + s.ready + ' جاهزة</span>' +
-      (s.onTarget ? '<span class="mfy-pill ok">' + s.onTarget + (plan.mode === 'receive' ? ' في موقع الاستلام' : ' على المانيفست') + '</span>' : '') +
+      (s.onTarget ? '<span class="mfy-pill ok">' + s.onTarget + (plan.mode !== 'manifest' ? ' في موقع الاستلام' : ' على المانيفست') + '</span>' : '') +
+      (plan.rows.some(function (r) { return r.appointment; }) ? '<span class="mfy-pill bad">' + plan.rows.filter(function (r) { return r.appointment; }).length + ' عليها ميعاد</span>' : '') +
       (s.blocked ? '<span class="mfy-pill bad">' + s.blocked + ' ذات ملاحظات</span>' : '');
 
     $('mfy-planBody').innerHTML = plan.rows.map(function (r) {
-      return '<tr>' +
+      return '<tr' + (r.appointment ? ' class="mw-row-appt"' : '') + '>' +
         '<td class="awb">' + escapeHtml(r.awb) + '</td>' +
         '<td>' + escapeHtml(r.status) +
-          '<div class="mfy-sub">' + escapeHtml(r.location) + ' / ' + escapeHtml(r.section) + '</div></td>' +
-        '<td>' + podCell(r.pod, plan.mode === 'receive') + '</td>' +
+          '<div class="mfy-sub">' + escapeHtml(r.location) + ' / ' + escapeHtml(r.section) + '</div>' +
+          (r.issuer ? '<div class="mfy-sub">الإصدار: ' + escapeHtml(r.issuer) + '</div>' : '') +
+          (r.appointment ? '<div class="mfy-appt">ميعاد: ' + escapeHtml(r.appointment) + '</div>' : '') + '</td>' +
+        '<td>' + podCell(r.pod, plan.mode !== 'manifest') + '</td>' +
         '<td>' + planCell(r) + '</td>' +
         '</tr>';
     }).join('');
@@ -2339,11 +2466,62 @@
 
   /* -------- عرض لايف أثناء التنفيذ: كل شحنة أول بأول -------- */
 
+  /* -------- بطاقة حية عند كتابة/مسح الشحنات (إصدار + ميعاد) -------- */
+
+  let liveTimer = null;
+  let liveSeq = 0;
+
+  function hideLiveCard() {
+    const c = $('mfy-liveCard');
+    if (c) c.hidden = true;
+  }
+
+  function showLiveCard(awb, t, meta) {
+    const card = $('mfy-liveCard');
+    if (!card) return;
+    $('mfy-liveAwb').textContent = awb;
+    $('mfy-liveIssuer').textContent = meta.issuer || '—';
+    $('mfy-liveAppt').textContent = meta.appointment || 'لا يوجد';
+    $('mfy-liveStatus').textContent = t.status || '—';
+    $('mfy-liveLoc').textContent = (t.location || '—') + ' / ' + (t.section || '—');
+    card.classList.toggle('appt', !!meta.appointment);
+    const badge = $('mfy-liveBadge');
+    if (badge) badge.hidden = !meta.appointment;
+    card.hidden = false;
+  }
+
+  async function liveLookup(awb) {
+    const seq = ++liveSeq;
+    try {
+      const results = await Promise.all([
+        track(awb),
+        podSearch(awb).catch(function () { return { bill: null, row: null }; }),
+      ]);
+      if (seq !== liveSeq) return;
+      showLiveCard(awb, results[0], extractShipmentMeta(results[1] && results[1].bill));
+    } catch (e) {
+      if (seq === liveSeq) hideLiveCard();
+    }
+  }
+
+  function scheduleLiveLookup() {
+    if (effectiveMode() !== 'receive') { hideLiveCard(); return; }
+    if (liveTimer) clearTimeout(liveTimer);
+    liveTimer = setTimeout(function () {
+      const list = parseAwbs($('mfy-awbs').value);
+      if (!list.length) { hideLiveCard(); return; }
+      liveLookup(list[list.length - 1]);
+    }, 500);
+  }
+
   function liveRowEl(awb) {
     return shadow.querySelector('[data-live-awb="' + awb + '"]');
   }
 
-  function setupLiveRows(awbs) {
+  function setupLiveRows(plan) {
+    const awbs = plan.awbs || [];
+    const byAwb = {};
+    (plan.rows || []).forEach(function (r) { byAwb[r.awb] = r; });
     $('mfy-result').hidden = false;
     $('mfy-execBlock').hidden = true;
     $('mfy-after').hidden = false;
@@ -2352,8 +2530,9 @@
       '<span class="mfy-pill">' + awbs.length + ' شحنة</span>' +
       '<span class="mfy-pill warn">جارٍ التنفيذ…</span>';
     $('mfy-execBody').innerHTML = awbs.map(function (awb) {
-      return '<tr data-live-awb="' + escapeHtml(awb) + '" class="mw-live-pending">' +
-        '<td class="awb">' + escapeHtml(awb) + '</td>' +
+      const pr = byAwb[awb] || {};
+      return '<tr data-live-awb="' + escapeHtml(awb) + '" class="mw-live-pending' + (pr.appointment ? ' mw-row-appt' : '') + '">' +
+        '<td class="awb">' + escapeHtml(awb) + (pr.appointment ? '<div class="mfy-appt">ميعاد: ' + escapeHtml(pr.appointment) + '</div>' : '') + '</td>' +
         '<td class="mw-live-act"><span class="mfy-muted">في الانتظار…</span></td>' +
         '<td><span class="mfy-pill">لم تبدأ</span></td>' +
         '<td class="mfy-sub">—</td></tr>';
@@ -2426,8 +2605,8 @@
     const dispatch = effMode === 'manifest' && $('mfy-chkDispatch').checked;
     const ok = effMode === 'receive'
       ? await mwConfirm(
-          'تأكيد الاستلام',
-          'سيتم استلام الشحنات في ' + locName(state.meta, to.loc) + ' / ' + secName(state.meta, to.sec) + ':\n' +
+          state.mode === 'internal' ? 'تأكيد الاستلام الداخلي' : 'تأكيد الاستلام',
+          (state.mode === 'internal' ? 'سيتم استلام الشحنات داخليًا في ' : 'سيتم استلام الشحنات في ') + locName(state.meta, to.loc) + ' / ' + secName(state.meta, to.sec) + ':\n' +
           '- استلام الشحنات الموجّهة صحيحًا إلى هذا الفرع\n' +
           '- Take in here / تحويل الشحنات الموجودة في فروع أخرى أو الموجّهة خطأ\n' +
           '- نقل داخلي إلى القسم المحدد عند الحاجة\n' +
@@ -2450,7 +2629,7 @@
     if (!ok) return;
 
     setBusy(true, effMode === 'receive' ? 'جارٍ تنفيذ الاستلام…' : 'جارٍ تنفيذ العمليات…');
-    setupLiveRows(state.plan.awbs);
+    setupLiveRows(state.plan);
     try {
       const run = effMode === 'receive'
         ? await executeReceivePlan(state.plan, { onEvent: liveEvent, onRow: liveRowDone })
@@ -2510,8 +2689,8 @@
       const verdict = row.ok
         ? '<span class="mfy-pill ok">تم</span>'
         : '<span class="mfy-pill bad">فشل</span><div class="mfy-sub">' + escapeHtml(row.error || '') + '</div>';
-      return '<tr>' +
-        '<td class="awb">' + escapeHtml(row.awb) + '</td>' +
+      return '<tr' + (row.before && row.before.appointment ? ' class="mw-row-appt"' : '') + '>' +
+        '<td class="awb">' + escapeHtml(row.awb) + (row.before && row.before.appointment ? '<div class="mfy-appt">ميعاد: ' + escapeHtml(row.before.appointment) + '</div>' : '') + '</td>' +
         '<td><div class="mfy-steps">' + acts + '</div></td>' +
         '<td>' + verdict + '</td>' +
         '<td class="mfy-sub">' + escapeHtml(row.final || '—') + '</td>' +
@@ -2677,7 +2856,7 @@
     lines.push('المستخدم: ' + run.user);
     lines.push('من: ' + run.fromName);
     lines.push('إلى: ' + run.toName);
-    lines.push(run.mode === 'receive' ? ('الوضع: استلام في ' + (run.toName || '')) : ('المانيفست: ' + (run.draft ? run.draft.number : 'لم يُنشأ')));
+    lines.push((run.mode && run.mode !== 'manifest') ? ((run.mode === 'internal' ? 'الوضع: استلام داخلي في ' : 'الوضع: استلام في ') + (run.toName || '')) : ('المانيفست: ' + (run.draft ? run.draft.number : 'لم يُنشأ')));
     lines.push('');
     (run.events || []).forEach(function (ev) {
       lines.push(ev.t + '  ' + ev.awb + '  ' + ev.message);
@@ -2857,18 +3036,18 @@
   }
 
   function buildRunXlsx(run) {
-    const widths = [16, 34, 28, 18, 36, 54, 10, 42, 46];
+    const widths = [16, 34, 28, 18, 36, 30, 26, 54, 10, 42, 46];
     const rows = [];
     rows.push(['تقرير تنفيذ المانيفست']);
     rows.push(['التاريخ', new Date(run.at).toLocaleString('ar-EG')]);
     rows.push(['المستخدم', run.user || '']);
     rows.push(['من', run.fromName || '']);
     rows.push(['إلى', run.toName || '']);
-    rows.push([run.mode === 'receive' ? 'الوضع' : 'المانيفست', run.mode === 'receive' ? ('استلام في ' + (run.toName || '')) : (run.draft ? run.draft.number : 'لم يُنشأ')]);
+    rows.push([(run.mode && run.mode !== 'manifest') ? 'الوضع' : 'المانيفست', (run.mode && run.mode !== 'manifest') ? ((run.mode === 'internal' ? 'استلام داخلي في ' : 'استلام في ') + (run.toName || '')) : (run.draft ? run.draft.number : 'لم يُنشأ')]);
     rows.push(['حالة الإرسال', run.dispatched ? ('تم إرسال ' + run.dispatched) : (run.dispatchError ? ('فشل الإرسال: ' + run.dispatchError) : 'مسودة — لم تُرسل')]);
     rows.push(['النتيجة', (run.summary ? run.summary.ok : 0) + ' نجحت · ' + (run.summary ? run.summary.failed : 0) + ' فشلت']);
     rows.push([]);
-    rows.push(['رقم الشحنة', 'الحالة قبل', 'الموقع قبل', 'القسم قبل', 'POD قبل', 'الإجراءات المنفذة', 'النتيجة', 'سبب الفشل', 'الوضع النهائي']);
+    rows.push(['رقم الشحنة', 'الحالة قبل', 'الموقع قبل', 'القسم قبل', 'POD قبل', 'نوع الإصدار', 'ميعاد', 'الإجراءات المنفذة', 'النتيجة', 'سبب الفشل', 'الوضع النهائي']);
     (run.rows || []).forEach(function (r) {
       const b = r.before || {};
       rows.push([
@@ -2877,6 +3056,8 @@
         b.location || '',
         b.section || '',
         b.pod || '',
+        b.issuer || '',
+        b.appointment || '',
         (r.actions && r.actions.length ? r.actions.join(' + ') : (r.note || '')),
         r.ok ? 'تم' : 'فشل',
         r.error || '',
@@ -3014,6 +3195,7 @@
   $('mfy-awbs').addEventListener('input', function () {
     updateCount();
     invalidate();
+    scheduleLiveLookup();
   });
   // القوائم القابلة للبحث تستدعي invalidate بنفسها عند الاختيار (setComboValue).
 
@@ -3028,6 +3210,11 @@
 
   $('mfy-modeManifest').addEventListener('click', function () { setMode('manifest', true); });
   $('mfy-modeReceive').addEventListener('click', function () { setMode('receive', true); });
+  $('mfy-modeInternal').addEventListener('click', function () { setMode('internal', true); });
+  $('mfy-chkAuto88').addEventListener('change', function () {
+    state.auto88 = this.checked;
+    invalidate();
+  });
 
   $('mfy-preview').addEventListener('click', doPreview);
   $('mfy-execute').addEventListener('click', doExecute);
