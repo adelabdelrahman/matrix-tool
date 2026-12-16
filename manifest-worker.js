@@ -410,19 +410,16 @@
     return meta;
   }
 
-  async function applyUndelivered88(awb, ctx, result) {
+  async function applyTargetStatus(awb, ctx, result, targetId) {
     const pod = await podSearch(awb);
     const p = pod.row;
     if (!p) {
-      throw new Error('فشل التحول إلى Undelivered unit في POD: لم يتم العثور على سجل POD');
+      throw new Error('فشل تحويل الحالة في POD: لم يتم العثور على سجل POD');
     }
     const st = Number(p.StatusID);
-    if (LEAVE_STATUSES.has(st)) {
-      ctx.log(awb, 'حالة نهائية (#' + st + ') — لا يتم تحويلها إلى Undelivered unit');
-      return;
-    }
-    if (st === 88) {
-      ctx.log(awb, 'الحالة بالفعل Undelivered unit (#88)');
+    const target = Number(targetId);
+    if (st === target) {
+      ctx.log(awb, 'الحالة بالفعل #' + st);
       return;
     }
     const personalId = await getPersonalRelationId();
@@ -431,17 +428,17 @@
     const dt = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()) +
       'T' + pad(now.getHours()) + ':' + pad(now.getMinutes());
     try {
-      await updatePodStatus(p, 88, personalId, dt);
+      await updatePodStatus(p, target, personalId, dt);
     } catch (e) {
-      throw new Error('فشل التحول إلى Undelivered unit في POD: ' + e.message);
+      throw new Error('فشل تحويل الحالة في POD: ' + e.message);
     }
     const check = await podSearch(awb);
     const nowStatus = check.row ? Number(check.row.StatusID) : null;
-    if (nowStatus !== 88) {
-      throw new Error('فشل التحول إلى Undelivered unit في POD: السيرفر قبل الطلب لكن الحالة لم تتغير (الحالية #' + (nowStatus == null ? '—' : nowStatus) + ')');
+    if (nowStatus !== target) {
+      throw new Error('فشل تحويل الحالة في POD: السيرفر قبل الطلب لكن الحالة لم تتغير (الحالية #' + (nowStatus == null ? '—' : nowStatus) + ')');
     }
-    result.actions.push('Undelivered unit (#88)');
-    ctx.log(awb, 'تم التحويل إلى Undelivered unit (#88)');
+    result.actions.push('تحويل الحالة إلى #' + target);
+    ctx.log(awb, 'تم تحويل الحالة إلى #' + target);
   }
 
   async function stockIntake(awb, sectionId) {
@@ -1097,10 +1094,11 @@
         label: 'تغيير الحالة ' + podInfo.statusId + ' ← ' + TARGET_STATUS,
       });
     }
-    if (state.auto88 && !(podInfo && podInfo.leave) && !(podInfo && podInfo.statusId === 88)) {
+    if (state.postStatusEnabled && state.postStatusId != null && !(podInfo && podInfo.statusId === Number(state.postStatusId))) {
+      const nm = statusName(state.postStatusId);
       row.steps.push({
         op: 'status88',
-        label: 'Undelivered unit (#88) بعد الاستلام',
+        label: (nm.charAt(0) === '#' ? 'تحويل الحالة إلى ' + nm : 'تحويل الحالة إلى #' + state.postStatusId + ' (' + nm + ')') + ' بعد الاستلام',
       });
     }
     return row;
@@ -1278,7 +1276,7 @@
       result.final = row.location + ' / ' + row.section + ' · ' + row.status;
       ctx.log(row.awb, result.note);
       try {
-        if (ctx.auto88) await applyUndelivered88(row.awb, ctx, result);
+        if (ctx.postStatusId) await applyTargetStatus(row.awb, ctx, result, ctx.postStatusId);
         result.ok = true;
       } catch (e) {
         result.error = e.message;
@@ -1332,7 +1330,7 @@
         throw new Error('الشحنة ليست بعدُ في موقع الاستلام المحدد (الحالي: ' + t.location + ' / ' + t.section + ')');
       }
       ctx.log(row.awb, 'تم الاستلام في ' + locName(init, to.loc) + ' / ' + secName(init, to.sec));
-      if (ctx.auto88) await applyUndelivered88(row.awb, ctx, result);
+      if (ctx.postStatusId) await applyTargetStatus(row.awb, ctx, result, ctx.postStatusId);
       result.ok = true;
     } catch (e) {
       result.error = e.message;
@@ -1378,7 +1376,7 @@
     const ctx = {
       log: log,
       getDraft: function () { return null; },
-      auto88: !!plan.auto88,
+      postStatusId: plan.postStatusId || null,
     };
 
     for (const awb of plan.awbs) {
@@ -1679,6 +1677,12 @@
     cursor: nwse-resize; touch-action: none; user-select: none;
   }
   .mfy-resize:hover { color: #0f766e; }
+  .mw-postsel {
+    padding: 8px 10px; border: 1.5px solid #c9d8dd; border-radius: 10px; font-size: 13px; font-weight: 700;
+    background: #ffffff; color: #0f172a; outline: none; cursor: pointer; max-width: 320px;
+    transition: border-color .15s ease, box-shadow .15s ease;
+  }
+  .mw-postsel:focus { border-color: #14b8a6; box-shadow: 0 0 0 3px rgba(20,184,166,.14); }
   .mfy-mini-bar {
     position: fixed; right: 18px; top: 76px; z-index: 2147483001; pointer-events: auto;
     display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
@@ -1882,9 +1886,10 @@
               <div class="mfy-opts" id="mfy-dispatchOpt">
                 <label><input type="checkbox" id="mfy-chkDispatch" /> إرسال المانيفست بعد الإضافة</label>
               </div>
-              <label class="mfy-opts" id="mfy-auto88Opt" style="display:none">
-                <input type="checkbox" id="mfy-chkAuto88" checked> بعد الاستلام: تحويل الحالة إلى Undelivered unit (#88)
-              </label>
+              <div class="mfy-opts" id="mfy-auto88Opt" style="display:none">
+                <label><input type="checkbox" id="mfy-chkAuto88" checked> تغيير الحالة بعد الاستلام إلى:</label>
+                <select class="mw-postsel" id="mfy-postStatusSel"></select>
+              </div>
               <div class="mfy-actions">
                 <button class="mfy-btn danger" id="mfy-execute" disabled>تنفيذ العمليات</button>
                 <span class="mfy-hint">تحلّ الوحدة المشكلات تلقائيًا: فرع/قسم غير صحيح، في الطريق، POD — وفق تحديدك أعلاه.</span>
@@ -2040,7 +2045,8 @@
     selectedLog: null,
     lastRun: null,
     mode: 'manifest',
-    auto88: true,
+    postStatusEnabled: true,
+    postStatusId: 88,
   };
 
   let toastTimer = null;
@@ -2136,6 +2142,7 @@
       setConn(true, init.user + ' · ' + init.locationName);
       try {
         await getStatuses(true);
+        fillPostStatusOptions();
       } catch (e) {}
       $('mfy-previewHint').textContent = '';
     } catch (e) {
@@ -2275,6 +2282,8 @@
     initCombo('mfy-toLoc', locs, toLoc);
     initCombo('mfy-toSec', secs, toSec);
 
+    if (saved.postStatusId != null) state.postStatusId = Number(saved.postStatusId);
+    if (saved.postStatusEnabled != null) state.postStatusEnabled = !!saved.postStatusEnabled;
     if (saved.mode) setMode(saved.mode, false);
     applyFromAutoState();
     if (saved.awbs) $('mfy-awbs').value = saved.awbs;
@@ -2315,6 +2324,8 @@
       toSec: getComboValue('mfy-toSec'),
       awbs: $('mfy-awbs').value,
       mode: state.mode,
+      postStatusId: state.postStatusId,
+      postStatusEnabled: state.postStatusEnabled,
     });
   }
 
@@ -2323,6 +2334,24 @@
       loc: getComboValue(prefix + 'Loc'),
       sec: getComboValue(prefix + 'Sec'),
     };
+  }
+
+  function fillPostStatusOptions() {
+    const sel = $('mfy-postStatusSel');
+    if (!sel) return;
+    const list = (_statuses || []).slice().sort(function (a, b) { return Number(a.StatusID) - Number(b.StatusID); });
+    if (!list.length) return;
+    sel.innerHTML = list.map(function (s) {
+      return '<option value="' + Number(s.StatusID) + '">' + escapeHtml('#' + s.StatusID + ' ' + (s.StatusName || '')) + '</option>';
+    }).join('');
+    const cb = $('mfy-chkAuto88');
+    if (cb) cb.checked = !!state.postStatusEnabled;
+    if (list.some(function (s) { return Number(s.StatusID) === Number(state.postStatusId); })) {
+      sel.value = String(state.postStatusId);
+    } else {
+      sel.value = '88';
+      state.postStatusId = 88;
+    }
   }
 
   function setComboDisabled(key, disabled) {
@@ -2419,7 +2448,7 @@
     const eff = effectiveMode();
     return eff + '|' + awbs.join(',') + '|' +
       (eff === 'receive' ? 'auto' : from.loc + '/' + from.sec) + '|' + to.loc + '/' + to.sec +
-      '|' + (eff === 'receive' ? (state.auto88 ? '88' : 'no88') : '-');
+      '|' + (eff === 'receive' ? (state.postStatusEnabled ? 'st' + state.postStatusId : 'no88') : '-');
   }
 
   function invalidate() {
@@ -2470,7 +2499,7 @@
       }
       const plan = {
         mode: state.mode === 'internal' ? 'internal' : effMode,
-        auto88: !!state.auto88,
+        postStatusId: state.postStatusEnabled ? state.postStatusId : null,
         awbs: awbs,
         from: effMode === 'receive' ? null : from,
         to: to,
@@ -3694,7 +3723,11 @@
   $('mfy-modeReceive').addEventListener('click', function () { setMode('receive', true); });
   $('mfy-modeInternal').addEventListener('click', function () { setMode('internal', true); });
   $('mfy-chkAuto88').addEventListener('change', function () {
-    state.auto88 = this.checked;
+    state.postStatusEnabled = this.checked;
+    invalidate();
+  });
+  $('mfy-postStatusSel').addEventListener('change', function () {
+    state.postStatusId = Number(this.value);
     invalidate();
   });
 
