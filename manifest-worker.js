@@ -2108,7 +2108,7 @@
     dot.className = 'dot' + (ok ? '' : ' bad');
     const md = $('mfy-miniDot');
     if (md) md.className = 'mfy-mini-dot' + (ok ? '' : ' bad');
-    $('mfy-user').textContent = text + ' · Worker v1.2.0';
+    $('mfy-user').textContent = text + ' · Worker v1.2.1';
     $('mfy-user').title = text;
   }
 
@@ -4140,7 +4140,7 @@
   }
 
   window.__MAT_MANIFEST_WORKER__ = {
-    version: '1.2.0',
+    version: '1.2.1',
     name: MODULE_NAME,
     permissionField: PERMISSION_FIELD,
     hasPermission: function () { return permState.loaded && permState.allowed; },
