@@ -272,8 +272,8 @@
     });
   }
 
-  // نفس منطق تاريخ المات-تول: من BillDate (+14 يوم لوضع POD، صفر لو نفس اليوم)،
-  // ثم التراجع للوراء متخطيًا الجمعة والإجازات من صفحة الأدمن (holidays).
+  // نفس منطق وضع المرتجعات في المات-تول بالحرف:
+  // BillDate + 14 يومًا، وبحد أقصى اليوم نفسه، ثم التراجع متخطيًا الجمعة والإجازات.
   function getHolidays() {
     try {
       if (window.adelServerConfig && Array.isArray(window.adelServerConfig.hols)) {
@@ -294,7 +294,7 @@
     });
   }
 
-  function computePodDate(billDateStr, holidays) {
+  function returnsPodDate(billDateStr, holidays) {
     const now = new Date();
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const bd = billDateStr ? parseAnyDate(billDateStr) : null;
@@ -302,14 +302,9 @@
     if (!bd || isNaN(bd.getTime())) {
       target = new Date(today);
     } else {
-      const isSameDay = bd.getFullYear() === today.getFullYear() &&
-        bd.getMonth() === today.getMonth() && bd.getDate() === today.getDate();
       target = new Date(bd.getFullYear(), bd.getMonth(), bd.getDate());
-      target.setDate(target.getDate() + (isSameDay ? 0 : 14));
-      if (!isSameDay && target >= today) {
-        target = new Date(today);
-        target.setDate(target.getDate() - 1);
-      }
+      target.setDate(target.getDate() + 14);
+      if (target > today) target = new Date(today);
     }
     while (target.getDay() === 5 || isHolidayDate(target, holidays)) {
       target.setDate(target.getDate() - 1);
@@ -327,9 +322,94 @@
     return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + timePart;
   }
 
+  // لو التاريخ هو النهاردة، منسيبش وقت في المستقبل (السيرفر بيرفضه).
+  function safeTimeFor(d, timePart) {
+    const now = new Date();
+    const sameDay = d.getFullYear() === now.getFullYear() &&
+      d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+    if (!sameDay) return timePart;
+    const p = function (n) { return String(n).padStart(2, '0'); };
+    const nowHM = p(now.getHours()) + ':' + p(now.getMinutes());
+    return timePart > nowHM ? nowHM : timePart;
+  }
+
   function podRecDateTime(podResult, row) {
     const billDate = podResult && podResult.bill ? podResult.bill.BillDate : null;
-    return fmtPodDateTime(computePodDate(billDate, getHolidays()), podTimePart(row));
+    return fmtPodDateTime(returnsPodDate(billDate, getHolidays()), podTimePart(row));
+  }
+
+  // النطاق المسموح من رسالة السيرفر: "يجب أن يكون بين: 2026-11-08 و 2026-11-22"
+  function parseAllowedRange(msg) {
+    const m = /(\d{4})-(\d{2})-(\d{2})[\s\S]{0,30}?(\d{4})-(\d{2})-(\d{2})/.exec(String(msg || ''));
+    if (!m) return null;
+    const a = new Date(+m[1], +m[2] - 1, +m[3]);
+    const b = new Date(+m[4], +m[5] - 1, +m[6]);
+    if (isNaN(a.getTime()) || isNaN(b.getTime())) return null;
+    return a <= b ? { start: a, end: b } : { start: b, end: a };
+  }
+
+  // تحديث الحالة مع ضبط التاريخ تلقائيًا: تاريخ المرتجعات أولًا،
+  // ولو السيرفر رفضه نختار أقرب تاريخ مسموح (من رسالته نفسها) ونعيد المحاولة.
+  async function updatePodStatusSmart(row, statusId, personalId, preferredDate) {
+    const timePart = podTimePart(row);
+    const now = new Date();
+    const pad = function (n) { return String(n).padStart(2, '0'); };
+    const nowHM = pad(now.getHours()) + ':' + pad(now.getMinutes());
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const first = preferredDate || fmtPodDateTime(today, nowHM);
+    const tried = {};
+    let msg0 = '';
+    try {
+      tried[first] = true;
+      await updatePodStatus(row, statusId, personalId, first);
+      return { date: first, adjusted: false };
+    } catch (e) {
+      msg0 = e.message || '';
+    }
+
+    const range = parseAllowedRange(msg0);
+    const hols = getHolidays();
+    const skip = function (d) { return d.getDay() === 5 || isHolidayDate(d, hols); };
+    const list = [];
+    const push = function (d, t) {
+      const dt = fmtPodDateTime(d, t || safeTimeFor(d, timePart));
+      if (!tried[dt]) list.push(dt);
+    };
+
+    // 1) النطاق الذي حدده السيرفر (الأحدث أولًا) — أعلى فرصة للقبول.
+    if (range) {
+      const d = new Date(range.end.getFullYear(), range.end.getMonth(), range.end.getDate());
+      const days = [];
+      for (let i = 0; i < 24 && d >= range.start; i++) {
+        days.push(new Date(d));
+        d.setDate(d.getDate() - 1);
+      }
+      days.filter(function (x) { return !skip(x); }).forEach(function (x) { push(x); });
+      days.filter(skip).forEach(function (x) { push(x); });
+    }
+
+    // 2) الآن، ثم الأيام السابقة، ثم الأيام القادمة القريبة.
+    push(today, nowHM);
+    for (let i = 1; i <= 10; i++) {
+      const d = new Date(today); d.setDate(d.getDate() - i);
+      if (!skip(d)) push(d);
+    }
+    for (let i = 1; i <= 3; i++) {
+      const d = new Date(today); d.setDate(d.getDate() + i);
+      push(d);
+    }
+
+    let lastErr = null;
+    for (let i = 0; i < list.length; i++) {
+      tried[list[i]] = true;
+      try {
+        await updatePodStatus(row, statusId, personalId, list[i]);
+        return { date: list[i], adjusted: true };
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    throw new Error(lastErr ? lastErr.message : msg0);
   }
 
   let _personalRelationId = null;
@@ -362,26 +442,14 @@
     // نحاول التغيير دائمًا (حتى لو الصف مقفول في القايمة): السيرفر هو الحكم،
     // ورسالته الحقيقية عند الرفض تظهر في السجل بدل منع مسبق من الأداة.
     const personalId = await getPersonalRelationId();
+    let out;
     try {
-      await updatePodStatus(p, TARGET_STATUS, personalId, podRecDateTime(pod, p));
+      out = await updatePodStatusSmart(p, TARGET_STATUS, personalId, podRecDateTime(pod, p));
     } catch (e) {
-      // السيرفر بيرفض التاريخ خارج نطاق مسموح لكل شحنة؟ جرّب تاني بتاريخ داخل النطاق من رسالته نفسها.
-      const wm = /(\d{4}-\d{2}-\d{2})\s*و\s*(\d{4}-\d{2}-\d{2})/.exec(e.message || '');
-      if (!wm) throw new Error('فشل تغيير الحالة في POD: ' + e.message);
-      const startD = parseAnyDate(wm[1]);
-      const endD = parseAnyDate(wm[2]);
-      if (!startD || !endD) throw new Error('فشل تغيير الحالة في POD: ' + e.message);
-      const hols = getHolidays();
-      while ((endD.getDay() === 5 || isHolidayDate(endD, hols)) && endD > startD) {
-        endD.setDate(endD.getDate() - 1);
-      }
-      const retryDate = fmtPodDateTime(endD, podTimePart(p));
-      try {
-        await updatePodStatus(p, TARGET_STATUS, personalId, retryDate);
-      } catch (e2) {
-        throw new Error('فشل تغيير الحالة في POD: ' + e2.message);
-      }
-      ctx.log(awb, 'تم ضبط تاريخ الاستلام داخل النطاق المسموح (' + retryDate.slice(0, 10) + ')');
+      throw new Error('فشل تغيير الحالة في POD: ' + e.message);
+    }
+    if (out.adjusted) {
+      ctx.log(awb, 'تم ضبط تاريخ الاستلام داخل النطاق المسموح (' + out.date.slice(0, 10) + ')');
     }
     // تأكد فعلي: أعد قراءة الحالة وتأكد أنها تغيرت قبل أي تحويل/منافيست.
     const check = await podSearch(awb);
@@ -423,14 +491,14 @@
       return;
     }
     const personalId = await getPersonalRelationId();
-    const now = new Date();
-    const pad = function (n) { return String(n).padStart(2, '0'); };
-    const dt = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()) +
-      'T' + pad(now.getHours()) + ':' + pad(now.getMinutes());
+    let out;
     try {
-      await updatePodStatus(p, target, personalId, dt);
+      out = await updatePodStatusSmart(p, target, personalId, podRecDateTime(pod, p));
     } catch (e) {
       throw new Error('فشل تحويل الحالة في POD: ' + e.message);
+    }
+    if (out.adjusted) {
+      ctx.log(awb, 'تم ضبط تاريخ الاستلام داخل النطاق المسموح (' + out.date.slice(0, 10) + ')');
     }
     const check = await podSearch(awb);
     const nowStatus = check.row ? Number(check.row.StatusID) : null;
@@ -1504,25 +1572,33 @@
   .mw-mode-btn { flex: 1; border: 1px solid transparent; background: transparent; color: #52707c; padding: 9px 10px; border-radius: 10px; font-size: 13px; font-weight: 800; cursor: pointer; transition: background .15s ease, color .15s ease, box-shadow .15s ease; }
   .mw-mode-btn.active { background: linear-gradient(135deg, #0f766e, #1d6fb8); color: #fff; box-shadow: 0 6px 16px -6px rgba(15,118,110,.55); }
   .mw-from-auto { opacity: .55; pointer-events: none; }
-  .mw-live-card { background: #ffffff; border: 1.5px solid #bfd8d0; border-radius: 14px; padding: 11px 13px; margin: 0 0 12px; transition: border-color .2s ease, background .2s ease; box-shadow: 0 4px 14px -10px rgba(15,23,42,.12); }
-  .mw-live-card[hidden] { display: none; }
-  .mw-live-card.appt { border-color: #fca5a5; background: #fef2f2; animation: mwApptPulse 2.8s ease-in-out infinite; }
-  @keyframes mwApptPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(220,38,38,.16); } 50% { box-shadow: 0 0 0 5px rgba(220,38,38,.06); } }
-  .mw-scanlog-wrap { margin: 0 0 12px; animation: mwIn .2s ease-out; }
+  .mw-scanlog-wrap { margin: 0 0 14px; border: 1px solid #c3d8d2; border-radius: 14px; background: #fff; overflow: hidden; box-shadow: 0 10px 24px -20px rgba(15,23,42,.5); animation: mwIn .2s ease-out; }
   .mw-scanlog-wrap[hidden] { display: none; }
-  .mw-scanlog-title { font-size: 12.5px; font-weight: 800; color: #0f766e; margin: 0 2px 7px; display: flex; align-items: center; gap: 9px; }
-  .mw-scanlog-title::after { content: ''; flex: 1; border-top: 1px dashed #c3d8d2; }
-  .mw-scanlog-tablewrap { max-height: 238px; }
+  .mw-scanlog-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 14px; background: linear-gradient(180deg,#f2f8f6,#e8f1ee); border-bottom: 1px solid #d6e4df; }
+  .mw-scanlog-title { font-size: 13px; font-weight: 800; color: #0b5f57; }
+  .mw-scanlog-meta { font-size: 11.5px; font-weight: 700; color: #52657a; background: #fff; border: 1px solid #dbe7e3; border-radius: 999px; padding: 2px 9px; }
+  .mw-scanlog-tablewrap { max-height: 300px; border: 0; border-radius: 0; box-shadow: none; background: #fff; }
+  .mw-scanlog-table { min-width: 760px; }
+  .mw-scanlog-table thead th { position: sticky; top: 0; z-index: 3; background: #f8fbfa; box-shadow: inset 0 -1px 0 #e2ece9; font-size: 12px; }
+  .mw-scan-row td { vertical-align: middle; padding: 8px 11px; }
+  .mw-scan-row:hover td { background: #f1f7f5 !important; }
+  .mw-scan-row.is-appt td { background: #fffafa !important; }
+  .mw-scan-row.is-appt td:first-child { box-shadow: inset -3px 0 0 #dc2626; }
+  .mw-appt-chip { display: inline-block; padding: 3px 10px; border-radius: 8px; background: #fee2e2; border: 1px solid #f7b4b4; color: #b91c1c; font-weight: 800; font-size: 12.5px; white-space: nowrap; }
+  .mw-none { color: #94a3b8; font-weight: 700; }
+  .mw-st { display: inline-block; padding: 2px 9px; border-radius: 999px; background: #eef3f7; border: 1px solid #d9e4ec; color: #334155; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+  .mw-st.ok { background: #dcfce7; border-color: #bbf7d0; color: #15803d; }
+  .mw-st.warn { background: #fef3c7; border-color: #fde68a; color: #92400e; }
+  .mw-st.info { background: #e0f2fe; border-color: #bae6fd; color: #0369a1; }
+  .mw-scan-loc b { display: block; font-weight: 700; color: #1f2937; font-size: 12.5px; }
+  .mw-scan-loc span { display: block; font-size: 11px; color: #64748b; font-weight: 600; margin-top: 1px; }
+  .mw-scan-issuer { font-size: 12.5px; color: #334155; font-weight: 600; }
+  .mw-scan-pod { font-size: 11.5px; color: #52657a; font-weight: 600; white-space: nowrap; }
+  .mw-scan-err { color: #b91c1c; font-weight: 700; font-size: 12.5px; }
   @keyframes mwRowIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
   .mw-row-new td { animation: mwRowIn .25s ease-out; }
   .mw-card { transition: border-color .15s ease, box-shadow .15s ease; }
   .mw-card:hover { border-color: #7fb8ad; box-shadow: 0 8px 20px -12px rgba(13,148,136,.35); }
-  .mw-live-head { display: flex; align-items: center; gap: 9px; margin-bottom: 8px; }
-  .mw-live-awb { font-family: Consolas, "Courier New", monospace; font-weight: 800; font-size: 15px; color: #0369a1; direction: ltr; }
-  .mw-live-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px 16px; font-size: 13px; color: #1e293b; }
-  .mw-live-grid > div { display: flex; flex-direction: column; min-width: 0; }
-  .mw-live-lbl { font-size: 11px; font-weight: 700; color: #52657a; margin-bottom: 1px; }
-  .mw-live-grid span:not(.mw-live-lbl) { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mfy-pairs { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: stretch; margin: 0 0 2px; }
   .mfy-field {
     background: #ffffff; border: 1px solid #bfd8d0; border-radius: 16px; padding: 11px 12px 13px; min-width: 0;
@@ -1760,7 +1836,6 @@
     .mfy-smart-panel { left: 8px; right: 8px; top: 8px; bottom: auto; width: auto; max-height: calc(100vh - 16px); }
     .mfy-pairs { grid-template-columns: 1fr; }
     .mw-swap { transform: rotate(90deg); justify-self: center; }
-    .mw-live-grid { grid-template-columns: 1fr; }
   }
   `;
 
@@ -1795,18 +1870,6 @@
             <button class="mw-mode-btn" id="mfy-modeReceive" type="button">استلام من أي فرع</button>
             <button class="mw-mode-btn" id="mfy-modeInternal" type="button">استلام داخلي من أي قسم</button>
           </div>
-          <div class="mw-live-card" id="mfy-liveCard" hidden>
-            <div class="mw-live-head">
-              <span class="mw-live-awb" id="mfy-liveAwb">—</span>
-              <span class="mfy-pill bad" id="mfy-liveBadge" hidden>ميعاد</span>
-            </div>
-            <div class="mw-live-grid">
-              <div><span class="mw-live-lbl">نوع الإصدار</span><span id="mfy-liveIssuer">—</span></div>
-              <div><span class="mw-live-lbl">ميعاد الاستلام</span><span id="mfy-liveAppt">لا يوجد</span></div>
-              <div><span class="mw-live-lbl">الحالة</span><span id="mfy-liveStatus">—</span></div>
-              <div><span class="mw-live-lbl">الموقع الحالي</span><span id="mfy-liveLoc">—</span></div>
-            </div>
-          </div>
           <div class="mw-card">
             <div class="mfy-lbl">
               <span>أرقام الشحنات</span>
@@ -1819,10 +1882,13 @@
           </div>
 
           <div class="mw-scanlog-wrap" id="mfy-scanLogWrap" hidden>
-            <div class="mw-scanlog-title">سجل الشحنات الممسوحة</div>
+            <div class="mw-scanlog-head">
+              <span class="mw-scanlog-title">سجل الشحنات الممسوحة</span>
+              <span class="mw-scanlog-meta" id="mfy-scanCount"></span>
+            </div>
             <div class="mfy-tablewrap mw-scanlog-tablewrap">
-              <table class="mfy-table" style="min-width:640px">
-                <thead><tr><th>الشحنة</th><th>الحالة</th><th>الموقع</th><th>نوع الإصدار</th><th>ميعاد</th><th>POD</th></tr></thead>
+              <table class="mfy-table mw-scanlog-table">
+                <thead><tr><th>الشحنة</th><th>ميعاد الاستلام</th><th>الحالة</th><th>الموقع الحالي</th><th>نوع الإصدار</th><th>POD</th></tr></thead>
                 <tbody id="mfy-scanBody"></tbody>
               </table>
             </div>
@@ -2108,7 +2174,7 @@
     dot.className = 'dot' + (ok ? '' : ' bad');
     const md = $('mfy-miniDot');
     if (md) md.className = 'mfy-mini-dot' + (ok ? '' : ' bad');
-    $('mfy-user').textContent = text + ' · Worker v1.2.1';
+    $('mfy-user').textContent = text + ' · Worker v1.2.2';
     $('mfy-user').title = text;
   }
 
@@ -2444,7 +2510,6 @@
       $('mfy-previewHint').textContent = '';
     }
     syncAuto88Visibility();
-    scheduleLiveLookup();
     if (fire) invalidate();
   }
 
@@ -2667,54 +2732,6 @@
 
   /* -------- عرض لايف أثناء التنفيذ: كل شحنة أول بأول -------- */
 
-  /* -------- بطاقة حية عند كتابة/مسح الشحنات (إصدار + ميعاد) -------- */
-
-  let liveTimer = null;
-  let liveSeq = 0;
-
-  function hideLiveCard() {
-    const c = $('mfy-liveCard');
-    if (c) c.hidden = true;
-  }
-
-  function showLiveCard(awb, t, meta) {
-    const card = $('mfy-liveCard');
-    if (!card) return;
-    $('mfy-liveAwb').textContent = awb;
-    $('mfy-liveIssuer').textContent = meta.issuer || '—';
-    $('mfy-liveAppt').textContent = meta.appointment || 'لا يوجد';
-    $('mfy-liveStatus').textContent = t.status || '—';
-    $('mfy-liveLoc').textContent = (t.location || '—') + ' / ' + (t.section || '—');
-    card.classList.toggle('appt', !!meta.appointment);
-    const badge = $('mfy-liveBadge');
-    if (badge) badge.hidden = !meta.appointment;
-    card.hidden = false;
-  }
-
-  async function liveLookup(awb) {
-    const seq = ++liveSeq;
-    try {
-      const results = await Promise.all([
-        track(awb),
-        podSearch(awb).catch(function () { return { bill: null, row: null }; }),
-      ]);
-      if (seq !== liveSeq) return;
-      showLiveCard(awb, results[0], extractShipmentMeta(results[1] && results[1].bill));
-    } catch (e) {
-      if (seq === liveSeq) hideLiveCard();
-    }
-  }
-
-  function scheduleLiveLookup() {
-    if (effectiveMode() !== 'receive') { hideLiveCard(); return; }
-    if (liveTimer) clearTimeout(liveTimer);
-    liveTimer = setTimeout(function () {
-      const list = parseAwbs($('mfy-awbs').value);
-      if (!list.length) { hideLiveCard(); return; }
-      liveLookup(list[list.length - 1]);
-    }, 500);
-  }
-
   /* -------- سجل مسح حي تحت خانة الأرقام (زي شاشة الـDRS) -------- */
 
   const scanState = { rows: {}, order: [], queue: [], running: 0 };
@@ -2737,35 +2754,68 @@
     };
   }
 
+  // توحيد شكل الميعاد: "Dec-2026-17" ← "17-Dec-2026" عشان يكون واضح ومقروء.
+  function fmtApptLabel(v) {
+    const s = String(v || '').trim();
+    const m = /^([A-Za-z]{3})-(\d{4})-(\d{1,2})$/.exec(s);
+    if (m) return m[3] + '-' + m[1] + '-' + m[2];
+    return s;
+  }
+
+  function scanStatusChip(s) {
+    if (!s) return '<span class="mw-st">—</span>';
+    const t = String(s);
+    let cls = '';
+    if (/delivered|good condition|تسليم|مسلم/i.test(t)) cls = ' ok';
+    else if (/return|مرتجع|re attempt|undelivered|not found|بدون|معلق/i.test(t)) cls = ' warn';
+    else if (/transit|out for delivery|الطريق|توزيع/i.test(t)) cls = ' info';
+    return '<span class="mw-st' + cls + '">' + escapeHtml(t) + '</span>';
+  }
+
   function scanRowHtml(r) {
+    const newCls = r._new ? ' mw-row-new' : '';
     if (r.pending) {
-      return '<tr data-scan-awb="' + escapeHtml(r.awb) + '" class="mw-live-pending' + (r._new ? ' mw-row-new' : '') + '">' +
+      return '<tr data-scan-awb="' + escapeHtml(r.awb) + '" class="mw-scan-row mw-live-pending' + newCls + '">' +
         '<td class="awb">' + escapeHtml(r.awb) + '</td>' +
         '<td colspan="5"><span class="mw-spin"></span> <span class="mfy-muted">جارٍ الفحص…</span></td></tr>';
     }
     if (r.error) {
-      return '<tr data-scan-awb="' + escapeHtml(r.awb) + '"' + (r._new ? ' class="mw-row-new"' : '') + '>' +
+      return '<tr data-scan-awb="' + escapeHtml(r.awb) + '" class="mw-scan-row' + newCls + '">' +
         '<td class="awb">' + escapeHtml(r.awb) + '</td>' +
-        '<td colspan="4" style="color:#b91c1c">' + escapeHtml(r.error) + '</td><td>—</td></tr>';
+        '<td colspan="5" class="mw-scan-err">' + escapeHtml(r.error) + '</td></tr>';
     }
-    return '<tr data-scan-awb="' + escapeHtml(r.awb) + '" class="' + (r.appointment ? 'mw-row-appt ' : '') + (r._new ? 'mw-row-new' : '') + '">' +
+    return '<tr data-scan-awb="' + escapeHtml(r.awb) + '" class="mw-scan-row' +
+      (r.appointment ? ' is-appt' : '') + newCls + '">' +
       '<td class="awb">' + escapeHtml(r.awb) + '</td>' +
-      '<td>' + escapeHtml(r.status || '—') + '</td>' +
-      '<td>' + escapeHtml(r.location) + ' / ' + escapeHtml(r.section) + '</td>' +
-      '<td>' + escapeHtml(r.issuer || '—') + '</td>' +
-      '<td>' + (r.appointment ? '<span class="mfy-appt">' + escapeHtml(r.appointment) + '</span>' : '—') + '</td>' +
-      '<td>' + escapeHtml(r.podStatus || '—') + '</td></tr>';
+      '<td class="mw-scan-apptcell">' +
+        (r.appointment ? '<span class="mw-appt-chip">' + escapeHtml(fmtApptLabel(r.appointment)) + '</span>' : '<span class="mw-none">—</span>') +
+      '</td>' +
+      '<td>' + scanStatusChip(r.status) + '</td>' +
+      '<td class="mw-scan-loc"><b>' + escapeHtml(r.location || '—') + '</b>' +
+        '<span>' + escapeHtml(r.section || '—') + '</span></td>' +
+      '<td class="mw-scan-issuer">' + escapeHtml(r.issuer || '—') + '</td>' +
+      '<td class="mw-scan-pod">' + escapeHtml(r.podStatus || '—') + '</td></tr>';
   }
 
   function renderScanLog() {
     const wrap = $('mfy-scanLogWrap');
     const bodyEl = $('mfy-scanBody');
     if (!wrap || !bodyEl) return;
-    wrap.hidden = !scanState.order.length;
-    bodyEl.innerHTML = scanState.order.map(function (awb) {
+    // آخر شحنة مكتوبة تظهر أول صف في السجل (عكس ترتيب الخانة).
+    const order = scanState.order.slice().reverse();
+    wrap.hidden = !order.length;
+    bodyEl.innerHTML = order.map(function (awb) {
       const r = scanState.rows[awb];
       return r ? scanRowHtml(r) : '';
     }).join('');
+    const cnt = $('mfy-scanCount');
+    if (cnt) {
+      const appt = order.filter(function (awb) {
+        const r = scanState.rows[awb];
+        return r && r.appointment;
+      }).length;
+      cnt.textContent = order.length + ' شحنة' + (appt ? ' · ' + appt + ' عليها ميعاد' : '');
+    }
     Object.keys(scanState.rows).forEach(function (k) { scanState.rows[k]._new = false; });
   }
 
@@ -3825,7 +3875,6 @@
   $('mfy-awbs').addEventListener('input', function () {
     updateCount();
     invalidate();
-    scheduleLiveLookup();
     scheduleScanSync();
   });
   // القوائم القابلة للبحث تستدعي invalidate بنفسها عند الاختيار (setComboValue).
@@ -4140,7 +4189,7 @@
   }
 
   window.__MAT_MANIFEST_WORKER__ = {
-    version: '1.2.1',
+    version: '1.2.2',
     name: MODULE_NAME,
     permissionField: PERMISSION_FIELD,
     hasPermission: function () { return permState.loaded && permState.allowed; },
