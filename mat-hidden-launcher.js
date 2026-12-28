@@ -447,6 +447,20 @@
             });
         })
         .then(function () {
+          // DRS + Bulk Close worker
+          return loadScript(REPO_CDN + '/drs-bulk-close-worker.js', 'DRS Bulk Close worker module')
+            .catch(function (moduleError) {
+              console.warn('[MAT Tool] DRS Bulk Close worker module failed to load (core unaffected):', moduleError);
+            });
+        })
+        .then(function () {
+          // POD override: يسمح بإعادة تعديل الشحنات ذات الحالة 6 من شاشة POD.
+          return loadScript(REPO_CDN + '/pod-status-override.js', 'POD status override module')
+            .catch(function (moduleError) {
+              console.warn('[MAT Tool] POD status override module failed to load (core unaffected):', moduleError);
+            });
+        })
+        .then(function () {
           console.info(
             '[MAT Tool] Hidden Bridge and Manage POD enhancements ready.'
           );
