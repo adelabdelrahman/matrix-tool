@@ -158,9 +158,8 @@
       state.allowed = hasAdminOverride() || hasPermission(data, PERMISSION_FIELD) || hasPermission(data, 'manifestBuilderUsers');
       state.permLoaded = true;
     } catch (e) {
-      // If permission fetch fails, don't block UI; allow by default and let APIs enforce auth.
-      state.permLoaded = true;
-      state.allowed = true;
+      state.permLoaded = false;
+      state.allowed = hasAdminOverride();
     }
     applyEntryVisibility();
     renderStatus();
@@ -169,10 +168,11 @@
   function applyEntryVisibility() {
     const el = document.getElementById(ENTRY_ID);
     if (!el) return;
-    // Keep visible to avoid "appears then disappears" confusion; gate on click.
-    el.style.display = '';
-    el.style.opacity = (state.permLoaded && !state.allowed) ? '0.55' : '';
-    el.title = (state.permLoaded && !state.allowed) ? 'غير مفعّل لهذا الحساب' : '';
+    const show = !!(state.permLoaded && state.allowed);
+    el.style.display = show ? '' : 'none';
+    el.setAttribute('aria-hidden', show ? 'false' : 'true');
+    const folder = el.closest('.mat-v19-folder[data-folder="drs-bulk"]');
+    if (folder) folder.style.display = show ? '' : 'none';
   }
 
   function ensureOwnFolder() {
@@ -211,11 +211,7 @@
     el.setAttribute('tabindex', '0');
     el.innerHTML = '<span style="display:flex;align-items:center"><span class="mw-entry-name">DRS + Bulk Close</span></span><span class="mat-v19-entry-tag">AUTO</span>';
     function activate() {
-      if (state.permLoaded && !state.allowed) {
-        alert('هذه الخاصية غير مفعلة لهذا الحساب. فعّل صلاحية DRS Bulk Close Worker (أو Manifest Worker) من الأدمن.\n\nDevice: ' + mwDeviceId() + '\nUser: ' + mwUserName());
-        refreshPermission();
-        return;
-      }
+      if (!state.permLoaded || !state.allowed) { refreshPermission(); return; }
       openPanel();
     }
     el.addEventListener('click', activate);
@@ -292,52 +288,54 @@
     const saved = lsGet();
     shadow.innerHTML = `
       <style>
-        .back{position:absolute;inset:0;background:rgba(15,23,42,.35);}
-        .panel{position:absolute;top:20px;left:20px;right:20px;bottom:20px;background:#fff;border:1px solid #cbd5e1;border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.25);display:flex;flex-direction:column;overflow:hidden;}
-        .head{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;background:linear-gradient(135deg,#0f2742,#1e4f7a);color:#fff;}
-        .title{font-weight:700;font-size:15px;}
-        .sub{font-size:11px;opacity:.85;margin-top:2px;}
-        .body{padding:14px 16px;overflow:auto;flex:1;background:#f8fafc;}
+        .back{position:absolute;inset:0;background:rgba(2,6,23,.45);backdrop-filter:blur(2px);}
+        .panel{position:absolute;top:28px;left:50%;transform:translateX(-50%);width:min(1180px,calc(100vw - 32px));max-height:calc(100vh - 56px);background:#f8fafc;border:1px solid #cbd5e1;border-radius:16px;box-shadow:0 24px 70px rgba(0,0,0,.35);display:flex;flex-direction:column;overflow:hidden;}
+        .head{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;background:linear-gradient(135deg,#0f172a,#1e3a5f 55%,#0f766e);color:#fff;}
+        .title{font-weight:800;font-size:15px;letter-spacing:.2px;}
+        .sub{font-size:11px;opacity:.9;margin-top:3px;}
+        .body{padding:14px 16px;overflow:auto;flex:1;}
         .grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;}
-        .field label{display:block;font-size:11px;color:#475569;margin-bottom:4px;font-weight:700;}
-        .field input,.field select,.field textarea{width:100%;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:8px;padding:8px 10px;font-size:12px;background:#fff;color:#0f172a;}
-        .field textarea{min-height:180px;resize:vertical;font-family:Consolas,monospace;line-height:1.5;}
-        .span2{grid-column:span 2;}
-        .span4{grid-column:span 4;}
-        .btn{border:0;border-radius:8px;padding:9px 14px;font-weight:700;cursor:pointer;font-size:12px;}
-        .btn-primary{background:#1d4ed8;color:#fff;}
+        .field label{display:block;font-size:11px;color:#334155;margin-bottom:4px;font-weight:700;}
+        .field input,.field select,.field textarea{width:100%;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:10px;padding:9px 10px;font-size:12px;background:#fff;color:#0f172a;outline:none;}
+        .field input:focus,.field select:focus,.field textarea:focus{border-color:#0f766e;box-shadow:0 0 0 3px rgba(15,118,110,.08);}
+        .field textarea{min-height:180px;resize:vertical;font-family:Consolas,monospace;line-height:1.55;}
+        .span2{grid-column:span 2;} .span4{grid-column:span 4;}
+        .btn{border:0;border-radius:10px;padding:10px 14px;font-weight:700;cursor:pointer;font-size:12px;transition:.15s ease;}
+        .btn:hover{transform:translateY(-1px);}
+        .btn-primary{background:#0f766e;color:#fff;box-shadow:0 6px 16px rgba(15,118,110,.22);}
         .btn-ghost{background:#e2e8f0;color:#0f172a;}
-        .btn-danger{background:#dc2626;color:#fff;}
-        .btn:disabled{opacity:.6;cursor:not-allowed;}
+        .btn:disabled{opacity:.6;cursor:not-allowed;transform:none;}
         .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
-        .card{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:12px;}
-        .dbc-pill{display:inline-flex;gap:6px;align-items:center;padding:5px 10px;border-radius:999px;background:#eef2ff;color:#1e3a8a;font-size:12px;}
+        .card{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:12px;}
+        .dbc-pill{display:inline-flex;gap:6px;align-items:center;padding:6px 10px;border-radius:999px;background:#eef2ff;color:#1e3a8a;font-size:12px;font-weight:600;}
         .dbc-pill.ok{background:#ecfdf5;color:#166534;} .dbc-pill.bad{background:#fef2f2;color:#991b1b;} .dbc-pill.warn{background:#fffbeb;color:#92400e;}
-        #dbc-log{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:10px;max-height:260px;overflow:auto;font-size:11px;line-height:1.7;}
+        #dbc-log{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:10px;max-height:260px;overflow:auto;font-size:11px;line-height:1.7;}
         #dbc-toast{display:none;position:fixed;bottom:18px;left:18px;color:#fff;padding:10px 14px;border-radius:10px;font-size:12px;z-index:2147483647;box-shadow:0 8px 24px rgba(0,0,0,.25);}
-        .matches{margin-top:6px;max-height:140px;overflow:auto;border:1px solid #e2e8f0;border-radius:8px;background:#fff;}
-        .match{padding:7px 10px;cursor:pointer;border-bottom:1px solid #f1f5f9;font-size:12px;}
-        .match:hover{background:#eff6ff;}
+        .matches{margin-top:6px;max-height:160px;overflow:auto;border:1px solid #e2e8f0;border-radius:10px;background:#fff;display:none;}
+        .match{padding:8px 10px;cursor:pointer;border-bottom:1px solid #f1f5f9;font-size:12px;}
+        .match:hover{background:#f0fdfa;}
         .muted{font-size:11px;color:#64748b;}
+        .topnote{background:#ecfeff;border:1px solid #bae6fd;color:#155e75;border-radius:10px;padding:8px 10px;font-size:11px;margin-bottom:10px;}
       </style>
       <div class="back"></div>
       <div class="panel">
         <div class="head">
           <div>
-            <div class="title">DRS + Bulk Close (Return To Client)</div>
-            <div class="sub">إضافة شحنات على DRS (Cairo/Personal ثابتة) + حل مشاكل المنافيست/OFD + Close DRS + Bulk Close #26</div>
+            <div class="title">DRS / Bulk Close</div>
+            <div class="sub">إضافة الشحنات للـ DRS (Cairo + Personal ثابتة) → حل المشاكل → Close DRS → Bulk Close #26</div>
           </div>
           <button id="dbc-close" class="btn btn-ghost">إغلاق</button>
         </div>
         <div class="body">
+          <div class="topnote">التشغيل: اختر الكورير → الصق الشحنات → حدد تاريخ DRS + تاريخ/سبب الـ Bulk Close → اضغط تشغيل. (الصلاحية مطلوبة)</div>
           <div class="grid">
             <div class="field span2">
-              <label>الكورير (اكتب الاسم ثم اختر)</label>
+              <label>الكورير (اكتب الاسم ثم Enter/بحث)</label>
               <div class="row" style="gap:6px">
                 <input id="dbc-courier-q" type="text" placeholder="اسم الكورير..." style="flex:1" value="${esc(saved.courierName||'')}" />
                 <button id="dbc-courier-search" class="btn btn-ghost" style="padding:8px 10px">بحث</button>
               </div>
-              <div id="dbc-courier-matches" class="matches" style="display:none"></div>
+              <div id="dbc-courier-matches" class="matches"></div>
               <div class="muted" id="dbc-courier-picked">المختار: ${saved.courierId ? esc(saved.courierName)+' (#'+esc(saved.courierId)+')' : 'لم يتم الاختيار'}</div>
             </div>
             <div class="field">
@@ -359,18 +357,18 @@
               <div class="muted" id="dbc-awb-count">0 شحنة</div>
             </div>
             <div class="field">
-              <label>Bulk Close - Attempt date</label>
+              <label>Bulk Close - تاريخ المحاولة</label>
               <input id="dbc-bulk-date" type="datetime-local" value="${esc(saved.bulkDate||nowLocalDT())}" />
             </div>
             <div class="field">
-              <label>Bulk Close - Reason / السبب</label>
+              <label>Bulk Close - السبب</label>
               <input id="dbc-bulk-reason" type="text" placeholder="مرتدات" value="${esc(saved.bulkReason||'مرتدات')}" />
-              <div class="muted" style="margin-top:8px">الثوابت: Cairo (1) / Personal (5) / Bulk Status = Return To Client (26)</div>
+              <div class="muted" style="margin-top:8px">ثابت: Cairo (1) / Personal (5) / الحالة 26 Return To Client</div>
             </div>
 
             <div class="field span4">
               <div class="row">
-                <button id="dbc-run" class="btn btn-primary">تشغيل السير الكامل (DRS + Close + Bulk Close)</button>
+                <button id="dbc-run" class="btn btn-primary">تشغيل (DRS → Close → Bulk Close)</button>
                 <button id="dbc-clear-log" class="btn btn-ghost">مسح السجل</button>
                 <span id="dbc-stopnote" class="muted" style="display:none;color:#b45309">جاري التنفيذ... لا تغلق الصفحة.</span>
               </div>
@@ -399,7 +397,6 @@
     $('dbc-run').addEventListener('click', runWorkflow);
     document.body.appendChild(hostEl);
 
-    // restore picked courier
     if (saved.courierId) { state.courierId = Number(saved.courierId); state.courierName = saved.courierName || ''; }
   }
 
