@@ -150,16 +150,68 @@
     renderLog();
   }
 
-  async function refreshPermission() {
+  function readInjectedConfig() {
+    try {
+      const cfg = window.adelServerConfig;
+      if (cfg && typeof cfg === 'object' && (Array.isArray(cfg[PERMISSION_FIELD]) || Array.isArray(cfg['manifestBuilderUsers']))) return cfg;
+    } catch (e) {}
+    return null;
+  }
+
+  function bridgeGetStatus() {
+    return new Promise(function (resolve, reject) {
+      const bridge = window.__MAT_HIDDEN_BRIDGE;
+      const frame = bridge && bridge.frame;
+      if (!frame || !frame.contentWindow) { reject(new Error('no bridge')); return; }
+      const id = 'mat-dbc-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+      const origin = 'https://adelabdelrahman.github.io';
+      let done = false;
+      const timer = setTimeout(function () { finish(new Error('bridge timeout')); }, 12000);
+      function onMsg(event) {
+        if (event.origin !== origin || event.source !== frame.contentWindow) return;
+        const data = event.data || {};
+        if (data.id !== id) return;
+        if (data.type === 'MAT_BRIDGE_RESPONSE') {
+          if (data.status >= 200 && data.status < 300) { try { finish(null, JSON.parse(data.body)); } catch (e) { finish(e); } }
+          else finish(new Error('HTTP ' + data.status));
+        } else if (data.type === 'MAT_BRIDGE_ERROR') finish(new Error(data.error || 'bridge error'));
+      }
+      function finish(err, cfg) {
+        if (done) return; done = true;
+        clearTimeout(timer);
+        window.removeEventListener('message', onMsg);
+        if (err) reject(err); else resolve(cfg);
+      }
+      window.addEventListener('message', onMsg);
+      try { frame.contentWindow.postMessage({ type: 'MAT_BRIDGE_REQUEST', id, url: FIREBASE_STATUS_URL, method: 'GET', headers: {}, body: null }, origin); }
+      catch (e) { finish(e); }
+    });
+  }
+
+  async function fetchStatusConfig() {
+    const inj = readInjectedConfig();
+    if (inj) return { cfg: inj, source: 'adelServerConfig' };
+    // Hidden bridge relay works even if Matrix CSP blocks direct fetch to Firebase.
+    if (window.__MAT_HIDDEN_BRIDGE && window.__MAT_HIDDEN_BRIDGE.frame) {
+      try { return { cfg: await bridgeGetStatus(), source: 'hiddenBridge' }; } catch (e) {}
+    }
     try {
       const res = await fetch(FIREBASE_STATUS_URL, { cache: 'no-store' });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const data = await res.json() || {};
-      state.allowed = hasAdminOverride() || hasPermission(data, PERMISSION_FIELD) || hasPermission(data, 'manifestBuilderUsers');
+      if (res.ok) return { cfg: await res.json() || {}, source: 'fetch' };
+    } catch (e) {}
+    return { cfg: null, source: 'none' };
+  }
+
+  async function refreshPermission() {
+    const got = await fetchStatusConfig();
+    if (got.cfg) {
+      state.allowed = hasAdminOverride() || hasPermission(got.cfg, PERMISSION_FIELD) || hasPermission(got.cfg, 'manifestBuilderUsers');
       state.permLoaded = true;
-    } catch (e) {
+      state.permSource = got.source;
+    } else {
       state.permLoaded = false;
       state.allowed = hasAdminOverride();
+      state.permSource = 'none';
     }
     applyEntryVisibility();
     renderStatus();
@@ -777,11 +829,21 @@
   }
 
   window.__MAT_DRS_BULK_CLOSE__ = {
-    version: '1.0.0',
+    version: '1.0.2',
     name: MODULE_NAME,
     permissionField: PERMISSION_FIELD,
     open: openPanel,
     refreshPermission,
+    debug: async function () {
+      await refreshPermission();
+      return {
+        device: mwDeviceId(), user: mwUserName(),
+        allowed: state.allowed, loaded: state.permLoaded, source: state.permSource,
+        hasBridge: !!window.__MAT_HIDDEN_BRIDGE,
+        hasInjected: !!readInjectedConfig(),
+        entry: !!document.getElementById(ENTRY_ID)
+      };
+    }
   };
 
   installWatcher();
