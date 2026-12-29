@@ -880,7 +880,7 @@
   }
 
   window.__MAT_DRS_BULK_CLOSE__ = {
-    version: '1.0.2',
+    version: '1.0.3',
     name: MODULE_NAME,
     permissionField: PERMISSION_FIELD,
     open: openPanel,
