@@ -116,6 +116,26 @@
   }
   function hasAdminOverride() { return normalizeRole().indexOf('admin') >= 0; }
 
+  function mwDeviceId() {
+    try { return String(window.myDeviceId || localStorage.getItem('adel_device_id') || window.currentPCId || localStorage.getItem('adel_pc_id') || '').trim(); } catch (e) { return ''; }
+  }
+  function mwUserName() {
+    try {
+      var el = document.querySelector('.erp-profile-name');
+      if (el && String(el.innerText || '').trim() !== '') return String(el.innerText).trim();
+    } catch (e) {}
+    try { return String(window.currentUser || localStorage.getItem('adel_user_name') || '').trim(); } catch (e) { return ''; }
+  }
+  function hasPermission(config, field) {
+    var list = config && Array.isArray(config[field]) ? config[field] : [];
+    var dev = mwDeviceId().toLowerCase();
+    var usr = mwUserName().toLowerCase();
+    return list.some(function (v) {
+      var ss = String(v == null ? '' : v).trim().toLowerCase();
+      return !!ss && ((!!dev && ss === dev) || (!!usr && ss === usr));
+    });
+  }
+
   const state = {
     permLoaded: false, allowed: false,
     running: false, log: [], lastRun: null,
@@ -135,12 +155,7 @@
       const res = await fetch(FIREBASE_STATUS_URL, { cache: 'no-store' });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const data = await res.json() || {};
-      const list = Array.isArray(data[PERMISSION_FIELD]) ? data[PERMISSION_FIELD] : [];
-      const fallback = Array.isArray(data['manifestBuilderUsers']) ? data['manifestBuilderUsers'] : [];
-      const me = String(window.currentPCId || localStorage.getItem('adel_pc_id') || '').trim();
-      const name = String(window.currentUser || localStorage.getItem('adel_user_name') || '').trim().toLowerCase();
-      const match = (arr) => arr.some(x => { const ss = String(x||'').trim(); return !!ss && (ss === me || ss.toLowerCase() === name); });
-      state.allowed = hasAdminOverride() || match(list) || match(fallback);
+      state.allowed = hasAdminOverride() || hasPermission(data, PERMISSION_FIELD) || hasPermission(data, 'manifestBuilderUsers');
       state.permLoaded = true;
     } catch (e) {
       // If permission fetch fails, don't block UI; allow by default and let APIs enforce auth.
@@ -160,9 +175,28 @@
     el.title = (state.permLoaded && !state.allowed) ? 'غير مفعّل لهذا الحساب' : '';
   }
 
+  function ensureOwnFolder() {
+    const ui = document.querySelector('#mat-v19-folder-ui') || document.querySelector('#mode-list');
+    if (!ui) return null;
+    let folder = ui.querySelector('[data-folder="drs-bulk"]');
+    if (folder) return folder.querySelector('.mat-v19-folder-body') || folder;
+    folder = document.createElement('div');
+    folder.className = 'mat-v19-folder';
+    folder.setAttribute('data-folder', 'drs-bulk');
+    folder.innerHTML = '<div class="mat-v19-folder-head"><span class="mat-v19-folder-title">DRS / Bulk Close</span></div><div class="mat-v19-folder-body" data-body="drs-bulk"></div>';
+    // place after manifest folder if present, else append
+    const manifestFolder = ui.querySelector('.mat-v19-folder[data-folder="manifest"]');
+    if (manifestFolder && manifestFolder.nextSibling) ui.insertBefore(folder, manifestFolder.nextSibling);
+    else if (manifestFolder) ui.appendChild(folder);
+    else ui.appendChild(folder);
+    return folder.querySelector('.mat-v19-folder-body') || folder;
+  }
+
   function findMenuTarget() {
+    const own = ensureOwnFolder();
+    if (own) return { parent: own, after: null };
     const modeList = document.querySelector('#mode-list');
-    if (modeList) return { parent: modeList, after: modeList.querySelector('#mat-manifest-worker-entry') || modeList.querySelector('#mat-v19-manifest-entry') || modeList.lastElementChild };
+    if (modeList) return { parent: modeList, after: modeList.lastElementChild };
     return null;
   }
 
@@ -175,10 +209,10 @@
     el.className = 'mode-btn';
     el.setAttribute('role', 'button');
     el.setAttribute('tabindex', '0');
-    el.innerHTML = '<span style="display:flex;align-items:center"><span class="mode-icon">🚚</span><span>DRS + Bulk Close</span></span><span class="mat-v19-entry-tag">AUTO</span>';
+    el.innerHTML = '<span style="display:flex;align-items:center"><span class="mw-entry-name">DRS + Bulk Close</span></span><span class="mat-v19-entry-tag">AUTO</span>';
     function activate() {
       if (state.permLoaded && !state.allowed) {
-        alert('هذه الخاصية غير مفعلة لهذا الحساب. فعّل صلاحية DRS Bulk Close Worker (أو Manifest Worker) من الأدمن.');
+        alert('هذه الخاصية غير مفعلة لهذا الحساب. فعّل صلاحية DRS Bulk Close Worker (أو Manifest Worker) من الأدمن.\n\nDevice: ' + mwDeviceId() + '\nUser: ' + mwUserName());
         refreshPermission();
         return;
       }
