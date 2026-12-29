@@ -158,17 +158,32 @@
     return null;
   }
 
+  let _ownBridge = null;
+  function getBridgeFrame() {
+    const existing = window.__MAT_HIDDEN_BRIDGE && window.__MAT_HIDDEN_BRIDGE.frame;
+    if (existing && existing.contentWindow) return existing;
+    if (_ownBridge && _ownBridge.contentWindow) return _ownBridge;
+    try {
+      const f = document.createElement('iframe');
+      f.setAttribute('aria-hidden', 'true');
+      f.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden;pointer-events:none;';
+      f.src = 'https://adelabdelrahman.github.io/bridge.html';
+      (document.body || document.documentElement).appendChild(f);
+      _ownBridge = f;
+      return f;
+    } catch (e) { return null; }
+  }
+
   function bridgeGetStatus() {
     return new Promise(function (resolve, reject) {
-      const bridge = window.__MAT_HIDDEN_BRIDGE;
-      const frame = bridge && bridge.frame;
+      const frame = getBridgeFrame();
       if (!frame || !frame.contentWindow) { reject(new Error('no bridge')); return; }
       const id = 'mat-dbc-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
       const origin = 'https://adelabdelrahman.github.io';
       let done = false;
-      const timer = setTimeout(function () { finish(new Error('bridge timeout')); }, 12000);
+      const timer = setTimeout(function () { finish(new Error('bridge timeout')); }, 15000);
       function onMsg(event) {
-        if (event.origin !== origin || event.source !== frame.contentWindow) return;
+        if (event.origin !== origin) return;
         const data = event.data || {};
         if (data.id !== id) return;
         if (data.type === 'MAT_BRIDGE_RESPONSE') {
@@ -183,18 +198,22 @@
         if (err) reject(err); else resolve(cfg);
       }
       window.addEventListener('message', onMsg);
-      try { frame.contentWindow.postMessage({ type: 'MAT_BRIDGE_REQUEST', id, url: FIREBASE_STATUS_URL, method: 'GET', headers: {}, body: null }, origin); }
-      catch (e) { finish(e); }
+      function send() {
+        try { frame.contentWindow.postMessage({ type: 'MAT_BRIDGE_REQUEST', id, url: FIREBASE_STATUS_URL, method: 'GET', headers: {}, body: null }, origin); }
+        catch (e) { finish(e); }
+      }
+      if (frame.contentDocument && /bridge.html/i.test(frame.contentDocument.location ? '' : '')) { /* ignore */ }
+      send();
+      // retry shortly in case iframe was still loading
+      setTimeout(function () { if (!done) send(); }, 1200);
     });
   }
 
   async function fetchStatusConfig() {
+    // Prefer fresh bridge read so admin grant/revoke is reflected on every poll.
+    try { return { cfg: await bridgeGetStatus(), source: 'hiddenBridge' }; } catch (e) {}
     const inj = readInjectedConfig();
     if (inj) return { cfg: inj, source: 'adelServerConfig' };
-    // Hidden bridge relay works even if Matrix CSP blocks direct fetch to Firebase.
-    if (window.__MAT_HIDDEN_BRIDGE && window.__MAT_HIDDEN_BRIDGE.frame) {
-      try { return { cfg: await bridgeGetStatus(), source: 'hiddenBridge' }; } catch (e) {}
-    }
     try {
       const res = await fetch(FIREBASE_STATUS_URL, { cache: 'no-store' });
       if (res.ok) return { cfg: await res.json() || {}, source: 'fetch' };
@@ -219,43 +238,76 @@
 
   function applyEntryVisibility() {
     const el = document.getElementById(ENTRY_ID);
-    if (!el) return;
+    const folder = document.getElementById(FOLDER_ID);
     const show = !!(state.permLoaded && state.allowed);
-    el.style.display = show ? '' : 'none';
-    el.setAttribute('aria-hidden', show ? 'false' : 'true');
-    const folder = el.closest('.mat-v19-folder[data-folder="drs-bulk"]');
-    if (folder) folder.style.display = show ? '' : 'none';
+    if (el) {
+      el.style.display = show ? '' : 'none';
+      el.setAttribute('aria-hidden', show ? 'false' : 'true');
+      el.setAttribute('data-mat-permission-hidden', show ? 'false' : 'true');
+    }
+    if (folder) {
+      folder.style.display = show ? '' : 'none';
+      folder.setAttribute('data-mat-permission-empty', show ? 'false' : 'true');
+    }
   }
+
+  const FOLDER_ID = 'mat-drs-bulk-folder';
+  const FOLDER_HEAD_ID = 'mat-drs-bulk-folder-head';
+  const FOLDER_OPEN_KEY = 'mat_drs_bulk_folder_open_v1';
+
+  function folderOpen() { try { return localStorage.getItem(FOLDER_OPEN_KEY) !== '0'; } catch (e) { return true; } }
+  function setFolderOpen(v) { try { localStorage.setItem(FOLDER_OPEN_KEY, v ? '1' : '0'); } catch (e) {} }
 
   function ensureOwnFolder() {
     const ui = document.querySelector('#mat-v19-folder-ui') || document.querySelector('#mode-list');
     if (!ui) return null;
-    let folder = ui.querySelector('[data-folder="drs-bulk"]');
-    if (folder) return folder.querySelector('.mat-v19-folder-body') || folder;
-    folder = document.createElement('div');
+    let folder = document.getElementById(FOLDER_ID);
+    if (folder && folder.parentElement) return folder.querySelector('.mat-v19-folder-body');
+
+    folder = document.createElement('section');
+    folder.id = FOLDER_ID;
     folder.className = 'mat-v19-folder';
     folder.setAttribute('data-folder', 'drs-bulk');
-    folder.innerHTML = '<div class="mat-v19-folder-head"><span class="mat-v19-folder-title">DRS / Bulk Close</span></div><div class="mat-v19-folder-body" data-body="drs-bulk"></div>';
-    // place after manifest folder if present, else append
+
+    const head = document.createElement('button');
+    head.id = FOLDER_HEAD_ID;
+    head.type = 'button';
+    head.className = 'mat-v19-folder-head';
+    head.tabIndex = 0;
+    head.setAttribute('role', 'button');
+    head.setAttribute('aria-expanded', folderOpen() ? 'true' : 'false');
+    head.innerHTML =
+      '<span class="mat-v19-folder-left"><span class="mat-v19-folder-mark"></span>' +
+      '<span><strong>DRS / Bulk Close</strong><small>إضافة على DRS + Close + Return To Client</small></span></span>' +
+      '<span class="mat-v19-folder-chevron">⌄</span>';
+
+    const body = document.createElement('div');
+    body.className = 'mat-v19-folder-body';
+    body.setAttribute('data-body', 'drs-bulk');
+    if (!folderOpen()) body.setAttribute('hidden', '');
+
+    function toggle() {
+      const open = head.getAttribute('aria-expanded') === 'false';
+      head.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) body.removeAttribute('hidden'); else body.setAttribute('hidden','');
+      setFolderOpen(open);
+    }
+    head.addEventListener('click', toggle);
+    head.addEventListener('keydown', function(e){ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); e.stopPropagation(); toggle(); } });
+
+    folder.appendChild(head);
+    folder.appendChild(body);
+
     const manifestFolder = ui.querySelector('.mat-v19-folder[data-folder="manifest"]');
     if (manifestFolder && manifestFolder.nextSibling) ui.insertBefore(folder, manifestFolder.nextSibling);
-    else if (manifestFolder) ui.appendChild(folder);
     else ui.appendChild(folder);
-    return folder.querySelector('.mat-v19-folder-body') || folder;
-  }
-
-  function findMenuTarget() {
-    const own = ensureOwnFolder();
-    if (own) return { parent: own, after: null };
-    const modeList = document.querySelector('#mode-list');
-    if (modeList) return { parent: modeList, after: modeList.lastElementChild };
-    return null;
+    return body;
   }
 
   function ensureEntry() {
     if (document.getElementById(ENTRY_ID)) { applyEntryVisibility(); return true; }
-    const target = findMenuTarget();
-    if (!target || !target.parent) return false;
+    const parent = ensureOwnFolder();
+    if (!parent) return false;
     const el = document.createElement('div');
     el.id = ENTRY_ID;
     el.className = 'mode-btn';
@@ -266,10 +318,9 @@
       if (!state.permLoaded || !state.allowed) { refreshPermission(); return; }
       openPanel();
     }
-    el.addEventListener('click', activate);
-    el.addEventListener('keydown', function(e){ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); activate(); } });
-    if (target.after && target.after.nextSibling) target.parent.insertBefore(el, target.after.nextSibling);
-    else target.parent.appendChild(el);
+    el.addEventListener('click', function(e){ e.stopPropagation(); activate(); });
+    el.addEventListener('keydown', function(e){ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); e.stopPropagation(); activate(); } });
+    parent.appendChild(el);
     applyEntryVisibility();
     return true;
   }
@@ -278,7 +329,7 @@
     ensureEntry();
     setInterval(function(){ try{ ensureEntry(); }catch(e){} }, 800);
     refreshPermission();
-    setInterval(function(){ refreshPermission(); }, 6000);
+    setInterval(function(){ refreshPermission(); }, 3500);
   }
 
   function toast(msg, err) {
