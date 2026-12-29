@@ -136,16 +136,16 @@
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const data = await res.json() || {};
       const list = Array.isArray(data[PERMISSION_FIELD]) ? data[PERMISSION_FIELD] : [];
+      const fallback = Array.isArray(data['manifestBuilderUsers']) ? data['manifestBuilderUsers'] : [];
       const me = String(window.currentPCId || localStorage.getItem('adel_pc_id') || '').trim();
       const name = String(window.currentUser || localStorage.getItem('adel_user_name') || '').trim().toLowerCase();
-      state.allowed = hasAdminOverride() || list.some(x => {
-        const s = String(x||'').trim();
-        return !!s && (s === me || s.toLowerCase() === name);
-      });
+      const match = (arr) => arr.some(x => { const ss = String(x||'').trim(); return !!ss && (ss === me || ss.toLowerCase() === name); });
+      state.allowed = hasAdminOverride() || match(list) || match(fallback);
       state.permLoaded = true;
     } catch (e) {
-      state.permLoaded = false;
-      state.allowed = hasAdminOverride();
+      // If permission fetch fails, don't block UI; allow by default and let APIs enforce auth.
+      state.permLoaded = true;
+      state.allowed = true;
     }
     applyEntryVisibility();
     renderStatus();
@@ -154,8 +154,10 @@
   function applyEntryVisibility() {
     const el = document.getElementById(ENTRY_ID);
     if (!el) return;
-    const show = state.allowed;
-    el.style.display = show ? '' : 'none';
+    // Keep visible to avoid "appears then disappears" confusion; gate on click.
+    el.style.display = '';
+    el.style.opacity = (state.permLoaded && !state.allowed) ? '0.55' : '';
+    el.title = (state.permLoaded && !state.allowed) ? 'غير مفعّل لهذا الحساب' : '';
   }
 
   function findMenuTarget() {
@@ -175,7 +177,11 @@
     el.setAttribute('tabindex', '0');
     el.innerHTML = '<span style="display:flex;align-items:center"><span class="mode-icon">🚚</span><span>DRS + Bulk Close</span></span><span class="mat-v19-entry-tag">AUTO</span>';
     function activate() {
-      if (!state.permLoaded || !state.allowed) { toast('هذه الخاصية غير مفعلة لهذا الحساب.', true); refreshPermission(); return; }
+      if (state.permLoaded && !state.allowed) {
+        alert('هذه الخاصية غير مفعلة لهذا الحساب. فعّل صلاحية DRS Bulk Close Worker (أو Manifest Worker) من الأدمن.');
+        refreshPermission();
+        return;
+      }
       openPanel();
     }
     el.addEventListener('click', activate);
