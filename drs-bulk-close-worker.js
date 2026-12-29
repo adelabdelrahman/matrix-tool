@@ -224,12 +224,13 @@
   async function refreshPermission() {
     const got = await fetchStatusConfig();
     if (got.cfg) {
-      state.allowed = hasAdminOverride() || hasPermission(got.cfg, PERMISSION_FIELD) || hasPermission(got.cfg, 'manifestBuilderUsers');
+      // Strict: ONLY admins can grant access via drsBulkCloseUsers. No fallback fields.
+      state.allowed = hasPermission(got.cfg, PERMISSION_FIELD);
       state.permLoaded = true;
       state.permSource = got.source;
     } else {
       state.permLoaded = false;
-      state.allowed = hasAdminOverride();
+      state.allowed = false;
       state.permSource = 'none';
     }
     applyEntryVisibility();
@@ -880,7 +881,7 @@
   }
 
   window.__MAT_DRS_BULK_CLOSE__ = {
-    version: '1.0.3',
+    version: '1.0.4',
     name: MODULE_NAME,
     permissionField: PERMISSION_FIELD,
     open: openPanel,
